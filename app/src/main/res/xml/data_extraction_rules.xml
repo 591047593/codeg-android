@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Keep the web session out of cloud backups and device-to-device transfers.
+
+  The codeg token, cookies and WebView localStorage live under app_webview/;
+  codeg_secrets.xml holds the legacy Keystore-encrypted server secret. The
+  Keystore key itself is not backed up, so the ciphertext is useless elsewhere,
+  and a restored web session would be a stale credential at best. Server
+  profiles (URLs and names) stay eligible so a new device does not have to
+  re-enter them; the user signs in again.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="app_webview/" />
+        <exclude domain="sharedpref" path="codeg_secrets.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="app_webview/" />
+        <exclude domain="sharedpref" path="codeg_secrets.xml" />
+    </device-transfer>
+</data-extraction-rules>

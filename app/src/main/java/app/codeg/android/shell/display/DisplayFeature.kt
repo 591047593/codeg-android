@@ -89,6 +89,7 @@ class DisplayFeature : ShellFeature {
         view.evaluateJavascript(mobileTurnStatsScript(JSONObject.quote(serverUrl)), null)
         view.evaluateJavascript(themeObserver(JSONObject.quote(token)), null)
         view.evaluateJavascript(imeFocusObserver, null)
+        view.evaluateJavascript(touchActionsScript(), null)
     }
 
     private inner class DisplayBridge(private val host: ShellHost, private val view: WebView) {
@@ -176,7 +177,7 @@ internal fun themeObserver(quotedToken: String): String = """
       };
       const schedule = () => { if (!frame) frame = requestAnimationFrame(report); };
       const observer = new MutationObserver(schedule);
-      observer.observe(document.documentElement, {attributes: true, attributeFilter: ['class', 'style']});
+      observer.observe(document.documentElement, {attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-workspace-bg']});
       observer.observe(document.body, {attributes: true, attributeFilter: ['class', 'style']});
       if (document.head) observer.observe(document.head, {
         subtree: true, childList: true, attributes: true,
