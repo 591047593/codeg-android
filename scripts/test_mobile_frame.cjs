@@ -27,6 +27,7 @@ let results;
 // element that also pads (it must not be mistaken for the root).
 const fixtureCss = `
   html, body { margin: 0; }
+  [data-codeg-shell-frame] { transition: padding-bottom 220ms ease; }
   .pt-\\[env\\(safe-area-inset-top\\)\\] { padding-top: env(safe-area-inset-top); }
   .pr-\\[env\\(safe-area-inset-right\\)\\] { padding-right: env(safe-area-inset-right); }
   .pb-\\[env\\(safe-area-inset-bottom\\)\\] { padding-bottom: env(safe-area-inset-bottom); }
@@ -48,6 +49,7 @@ function browserFixture(injection) {
   const root = () => document.getElementById('root');
   const inner = () => document.getElementById('inner');
   const pad = (el, side) => getComputedStyle(el)['padding' + side];
+  const style = () => document.getElementById('codeg-shell-mobile-frame');
   const report = result => fetch('/results', { method: 'POST', body: JSON.stringify(result) });
   (async () => {
     new Function(injection)();
@@ -55,10 +57,14 @@ function browserFixture(injection) {
     check('inner untouched', inner().hasAttribute('data-codeg-shell-frame'), false);
     check('left symmetric', pad(root(), 'Left'), '12px');
     check('right symmetric', pad(root(), 'Right'), '12px');
+    // The inset eases for 220ms; the fixture reads the settled value.
+    await new Promise((resolve) => setTimeout(resolve, 300));
     check('bottom includes ime', pad(root(), 'Bottom'), '40px');
     check('top left to the web', pad(root(), 'Top'), '0px');
     check('inner padding kept', pad(inner(), 'Left'), '8px');
     check('one stylesheet', document.querySelectorAll('#codeg-shell-mobile-frame').length, 1);
+    check('bottom padding eases', getComputedStyle(root()).transitionProperty, 'padding-bottom');
+    check('easing honours reduced motion', style().textContent.includes('prefers-reduced-motion'), true);
 
     // A web remount loses the inline paddings; the bridge puts them back.
     const calls = [];

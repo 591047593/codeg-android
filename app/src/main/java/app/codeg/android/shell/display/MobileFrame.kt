@@ -37,7 +37,16 @@ internal fun mobileFrameScript(sideInsetDp: Float, bottomInsetDp: Float): String
           if (!document.getElementById('codeg-shell-mobile-frame')) {
             const style = document.createElement('style');
             style.id = 'codeg-shell-mobile-frame';
-            style.textContent = '[data-codeg-shell-frame] { box-sizing: border-box !important; }';
+            // The keyboard's inset eases in (dsh-go's `EasedKeyboardInset`):
+            // Chrome WebView reports the IME on every frame of its animation,
+            // but some phones only report the final height, which would jump
+            // the composer. 220ms ease-out matches the system's own curve.
+            style.textContent = '[data-codeg-shell-frame] {' +
+              ' box-sizing: border-box !important;' +
+              ' transition: padding-bottom 220ms cubic-bezier(0.2, 0, 0, 1);' +
+              ' }' +
+              ' @media (prefers-reduced-motion: reduce) {' +
+              ' [data-codeg-shell-frame] { transition: none; } }';
             document.head.appendChild(style);
           }
           const previous = document.querySelector('[data-codeg-shell-frame]');
@@ -62,8 +71,10 @@ internal fun mobileFrameScript(sideInsetDp: Float, bottomInsetDp: Float): String
           };
           root.style.setProperty('padding-left', Math.max(web('left'), sidePx) + 'px', 'important');
           root.style.setProperty('padding-right', Math.max(web('right'), sidePx) + 'px', 'important');
-          root.style.setProperty('padding-bottom', Math.max(web('bottom'), bottomPx) + 'px', 'important');
+          const bottom = Math.max(web('bottom'), bottomPx);
+          // Marked before the bottom changes, so the first paint eases too.
           root.setAttribute('data-codeg-shell-frame', '');
+          root.style.setProperty('padding-bottom', bottom + 'px', 'important');
           if (!window.__codegShellFrameBound && window.CodegShellFrame) {
             window.__codegShellFrameBound = true;
             let timer = 0;
