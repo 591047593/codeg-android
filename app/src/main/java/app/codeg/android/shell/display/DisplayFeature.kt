@@ -8,11 +8,19 @@ import android.net.Uri
 import android.os.Build
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import app.codeg.android.R
@@ -24,6 +32,14 @@ import org.json.JSONObject
 /** Display adaptation only; the server remains responsible for the page's theme. */
 class DisplayFeature : ShellFeature {
     private var documentToken: String? = null
+
+    /**
+     * Insets the page cannot see for itself, handed to it in CSS (see
+     * [mobileFrameScript]): the larger side inset on both edges in landscape, and
+     * the keyboard's height as a bottom inset.
+     */
+    private var sideInsetDp by mutableFloatStateOf(0f)
+    private var bottomInsetDp by mutableFloatStateOf(-1f)
 
     override fun onCreate(host: ShellHost) {
         // enableEdgeToEdge already runs in MainActivity. Keep adjustResize so Android 11
@@ -49,14 +65,36 @@ class DisplayFeature : ShellFeature {
     override fun webViewModifier(host: ShellHost): Modifier =
         Modifier.systemBarsPadding().displayCutoutPadding().imePadding()
 
+    @Composable
+    override fun Overlay(host: ShellHost) {
+        val density = LocalDensity.current
+        val safe = WindowInsets.safeDrawing
+        val side = with(density) {
+            maxOf(safe.getLeft(density, LayoutDirection.Ltr), safe.getRight(density, LayoutDirection.Ltr)).toDp().value
+        }
+        val windowBottom = with(density) { safe.getBottom(density).toDp().value }
+        val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp().value }
+        val bottom = if (imeBottom > windowBottom) imeBottom else windowBottom
+        val changed = side != sideInsetDp || bottom != bottomInsetDp
+        sideInsetDp = side
+        if (changed) {
+            bottomInsetDp = bottom
+            host.webView?.let { view ->
+                if (host.webView === view) view.evaluateJavascript(mobileFrameScript(side, bottom), null)
+            }
+        }
+    }
+
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {
         documentToken = null
+        bottomInsetDp = -1f
         webView.settings.textZoom = 100
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             webView.settings.isAlgorithmicDarkeningAllowed = false
         }
         applyBackground(host, initialColor(host), webView)
         webView.addJavascriptInterface(DisplayBridge(host, webView), "CodegShellDisplay")
+        webView.addJavascriptInterface(MobileFrameBridge(host, webView), "CodegShellFrame")
         webView.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val height = bottom - top
             val oldHeight = oldBottom - oldTop
@@ -90,6 +128,20 @@ class DisplayFeature : ShellFeature {
         view.evaluateJavascript(themeObserver(JSONObject.quote(token)), null)
         view.evaluateJavascript(imeFocusObserver, null)
         view.evaluateJavascript(touchActionsScript(), null)
+        if (bottomInsetDp >= 0f) view.evaluateJavascript(mobileFrameScript(sideInsetDp, bottomInsetDp), null)
+    }
+
+    /** A viewport or zoom change the WebView handles itself (it reflows first); this
+     *  hands the page the insets again, once that layout exists. */
+    private inner class MobileFrameBridge(private val host: ShellHost, private val view: WebView) {
+        @JavascriptInterface
+        fun apply() {
+            view.post {
+                if (host.webView === view && bottomInsetDp >= 0f) {
+                    view.evaluateJavascript(mobileFrameScript(sideInsetDp, bottomInsetDp), null)
+                }
+            }
+        }
     }
 
     private inner class DisplayBridge(private val host: ShellHost, private val view: WebView) {
