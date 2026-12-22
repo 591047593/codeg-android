@@ -12,12 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +30,8 @@ import app.codeg.android.R
 import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
 import app.codeg.android.shell.display.ShellDialog
+import app.codeg.android.shell.display.ShellDialogConfirmButton
+import app.codeg.android.shell.display.ShellDialogDismissButton
 import app.codeg.android.shell.display.ShellShapes
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -129,21 +129,24 @@ class DialogFeature : ShellFeature {
                     confirmMessage = null
                 },
                 confirmButton = {
-                    Button(
-                        shape = ShellShapes.Button,
+                    ShellDialogConfirmButton(
+                        text = stringResource(R.string.shell_dialog_ok),
                         onClick = {
                             confirmResult?.confirm()
                             confirmResult = null
                             confirmMessage = null
                         },
-                    ) { Text(stringResource(R.string.shell_dialog_ok)) }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        confirmResult?.cancel()
-                        confirmResult = null
-                        confirmMessage = null
-                    }) { Text(stringResource(R.string.shell_dialog_cancel)) }
+                    ShellDialogDismissButton(
+                        text = stringResource(R.string.shell_dialog_cancel),
+                        onClick = {
+                            confirmResult?.cancel()
+                            confirmResult = null
+                            confirmMessage = null
+                        },
+                    )
                 },
             ) {
                 Text(
@@ -169,15 +172,19 @@ class DialogFeature : ShellFeature {
                 },
                 title = pending.message,
                 confirmButton = {
-                    Button(shape = ShellShapes.Button, onClick = submitPrompt) {
-                        Text(stringResource(R.string.shell_dialog_ok))
-                    }
+                    ShellDialogConfirmButton(
+                        text = stringResource(R.string.shell_dialog_ok),
+                        onClick = submitPrompt,
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        pending.result.cancel()
-                        prompt = null
-                    }) { Text(stringResource(R.string.shell_dialog_cancel)) }
+                    ShellDialogDismissButton(
+                        text = stringResource(R.string.shell_dialog_cancel),
+                        onClick = {
+                            pending.result.cancel()
+                            prompt = null
+                        },
+                    )
                 },
             ) {
                 Column(Modifier.fillMaxWidth()) {

@@ -34,7 +34,6 @@
     <string name="shell_server_lan_address">LAN address (optional)</string>
     <string name="shell_server_lan_placeholder">e.g. http://192.168.1.10:3080</string>
     <string name="shell_server_lan_helper">Automatically chooses the faster reachable route between LAN and reverse proxy.</string>
-    <string name="shell_server_lan_line">LAN: %1$s</string>
     <string name="shell_server_route_lan">LAN</string>
     <string name="shell_server_route_proxy">Proxy</string>
     <string name="shell_server_auto_switched">Switched to %1$s</string>
@@ -45,7 +44,12 @@
     <string name="shell_server_clear_web_data_confirm">This clears cached pages, cookies, and web login sessions. Saved server addresses are kept.</string>
     <string name="shell_server_clear_confirm_action">Clear</string>
     <string name="shell_server_web_data_cleared">Web cache and login data cleared.</string>
-    <string name="shell_server_preferences_title">Preferences &amp; tools</string>
+    <string name="shell_server_list_section">Saved servers</string>
+    <string name="shell_server_display_section">Display &amp; background</string>
+    <string name="shell_server_app_section">App &amp; data</string>
+    <string name="shell_server_current_route">Current · %1$s</string>
+    <string name="shell_server_version_subtitle">Current version v%1$s</string>
+    <string name="shell_server_clear_input">Clear</string>
     <string name="shell_server_language_title">App language</string>
     <string name="shell_server_language_system">Follow system</string>
     <string name="shell_server_language_zh">简体中文</string>

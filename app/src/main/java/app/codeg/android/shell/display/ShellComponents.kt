@@ -27,7 +27,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ internal object ShellShapes {
     val Button = RoundedCornerShape(28.dp)
     val Badge = RoundedCornerShape(999.dp)
     val Notice = RoundedCornerShape(16.dp)
+    val IconBox = RoundedCornerShape(10.dp)
 }
 
 @Composable
@@ -139,7 +143,81 @@ internal fun ShellDestructiveButton(
             containerColor = MaterialTheme.colorScheme.error,
             contentColor = MaterialTheme.colorScheme.onError,
         ),
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = 40.dp),
+    ) {
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun ShellDialogConfirmButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = ShellShapes.Button,
+        modifier = Modifier.heightIn(min = 40.dp),
+    ) {
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun ShellDialogDismissButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = ShellShapes.Button,
+        modifier = Modifier.heightIn(min = 40.dp),
+    ) {
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun ShellSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = colors.onPrimary,
+            checkedTrackColor = colors.primary,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = colors.surface,
+            uncheckedTrackColor = colors.surfaceContainerHighest,
+            uncheckedBorderColor = Color.Transparent,
+        ),
+    )
+}
+
+@Composable
+internal fun ShellSectionHeader(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(horizontal = 4.dp),
+    )
+}
     ) {
         Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -165,6 +243,8 @@ internal fun ShellDialog(
                     text = label,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         },

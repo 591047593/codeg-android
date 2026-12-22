@@ -32,7 +32,7 @@ internal fun touchActionsScript(): String = """
       const style = document.createElement('style');
       style.id = 'codeg-shell-touch-actions';
       style.textContent = '[data-codeg-shell-touch] [class~="opacity-0"][class*="group-hover"]' +
-        ':not(kbd):not([aria-hidden="true"]) {' +
+        ':not(kbd):not([aria-hidden="true"]):not([role="separator"]) {' +
         'opacity: 1 !important;' +
         'pointer-events: auto !important;' +
         '}';

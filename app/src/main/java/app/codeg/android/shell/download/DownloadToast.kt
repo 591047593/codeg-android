@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -83,20 +84,29 @@ internal fun DownloadToast(notice: DownloadNotice, onDismiss: () -> Unit, onOpen
                     color = if (failed) colors.errorContainer else colors.surface,
                     contentColor = foreground,
                     border = BorderStroke(1.dp, if (failed) colors.error else colors.outline),
+                    tonalElevation = 0.dp,
                     shadowElevation = 6.dp,
                     modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     Row(
-                        Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                        Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        when (notice.status) {
-                            DownloadStatus.Loading -> CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp), color = colors.primary, strokeWidth = 2.dp,
-                            )
-                            DownloadStatus.Success -> Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp))
-                            DownloadStatus.Error -> Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(20.dp), tint = colors.error)
+                        Surface(
+                            shape = CircleShape,
+                            color = if (failed) colors.error.copy(alpha = 0.14f) else colors.surfaceVariant,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                when (notice.status) {
+                                    DownloadStatus.Loading -> CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp), color = colors.primary, strokeWidth = 2.dp,
+                                    )
+                                    DownloadStatus.Success -> Icon(Icons.Outlined.CheckCircle, null, Modifier.size(18.dp))
+                                    DownloadStatus.Error -> Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = colors.error)
+                                }
+                            }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(

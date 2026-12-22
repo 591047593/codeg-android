@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -276,9 +277,16 @@ class ErrorFeature : ShellFeature {
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().displayCutoutPadding(),
             ) {
                 if (progress == 0 || progress == 100) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        trackColor = Color.Transparent,
+                    )
                 } else {
-                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                    LinearProgressIndicator(
+                        progress = { progress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        trackColor = Color.Transparent,
+                    )
                 }
             }
             if (!versionWarningDismissed) webViewVersion?.let { version ->

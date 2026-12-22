@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +34,8 @@ import app.codeg.android.core.update.UpdateFailureReason
 import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
 import app.codeg.android.shell.display.ShellDialog
+import app.codeg.android.shell.display.ShellDialogConfirmButton
+import app.codeg.android.shell.display.ShellDialogDismissButton
 import app.codeg.android.shell.display.ShellShapes
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -205,7 +205,12 @@ class UpdateFeature : ShellFeature {
             if (manualCheckVisible) ShellDialog(
                 onDismissRequest = { manualCheckVisible = false },
                 title = stringResource(R.string.shell_update_check),
-                confirmButton = { TextButton(onClick = { manualCheckVisible = false }) { Text(stringResource(R.string.shell_update_close)) } },
+                confirmButton = {
+                    ShellDialogDismissButton(
+                        text = stringResource(R.string.shell_update_close),
+                        onClick = { manualCheckVisible = false },
+                    )
+                },
             ) {
                 Text(
                     stringResource(if (checking) R.string.shell_update_checking else checkMessage ?: R.string.shell_update_check_failed),
@@ -224,18 +229,17 @@ class UpdateFeature : ShellFeature {
             onDismissRequest = { if (downloading) cancelDownload() else dismiss(host) },
             title = stringResource(R.string.shell_update_available, available.versionName),
             confirmButton = {
-                Button(enabled = !downloading, shape = ShellShapes.Button, onClick = { download(host) }) {
-                    Text(stringResource(R.string.shell_update_install), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                }
+                ShellDialogConfirmButton(
+                    text = stringResource(R.string.shell_update_install),
+                    enabled = !downloading,
+                    onClick = { download(host) },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { if (downloading) cancelDownload() else dismiss(host) }) {
-                    Text(
-                        stringResource(if (downloading) R.string.shell_update_cancel_download else R.string.shell_update_later),
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                }
+                ShellDialogDismissButton(
+                    text = stringResource(if (downloading) R.string.shell_update_cancel_download else R.string.shell_update_later),
+                    onClick = { if (downloading) cancelDownload() else dismiss(host) },
+                )
             },
         ) {
             // Scroll only the release notes; keep download status, progress bar, and errors pinned below.

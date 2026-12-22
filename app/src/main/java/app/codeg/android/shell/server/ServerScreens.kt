@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -48,15 +49,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.codeg.android.BuildConfig
 import app.codeg.android.R
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.shell.ShellHost
 import app.codeg.android.shell.display.AppLanguage
 import app.codeg.android.shell.display.ShellDestructiveButton
 import app.codeg.android.shell.display.ShellDialog
+import app.codeg.android.shell.display.ShellDialogConfirmButton
+import app.codeg.android.shell.display.ShellDialogDismissButton
 import app.codeg.android.shell.display.ShellPrimaryButton
 import app.codeg.android.shell.display.ShellSecondaryButton
+import app.codeg.android.shell.display.ShellSectionHeader
 import app.codeg.android.shell.display.ShellShapes
+import app.codeg.android.shell.display.ShellSwitch
 import app.codeg.android.shell.display.ShellTheme
 import app.codeg.android.shell.display.ShellTopBar
 import app.codeg.android.shell.display.currentAppLanguage
@@ -184,6 +190,9 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (profiles.isNotEmpty()) {
+                        ShellSectionHeader(stringResource(R.string.shell_server_list_section))
+                    }
                 profiles.forEach { profile ->
                     val isSelected = feature.selectedId == profile.id
                     ServerCard(
@@ -210,33 +219,34 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    stringResource(R.string.shell_server_preferences_title),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                PreferencesCard(
-                    languageLabel = stringResource(languageLabelRes(currentLanguage)),
-                    followSystemFont = followSystemFont,
-                    fontSubtitle = if (followSystemFont) {
-                        stringResource(R.string.shell_server_font_scale_on, effectiveZoom)
-                    } else {
-                        stringResource(R.string.shell_server_font_scale_off)
-                    },
-                    keepAliveEnabled = keepAliveEnabled,
-                    batteryUnrestricted = batteryUnrestricted,
-                    enabled = !busy,
-                    onOpenLanguage = { languageDialogOpen = true },
-                    onToggleFontScale = { host.setFollowSystemFont(it) },
-                    onToggleKeepAlive = { host.setKeepAliveEnabled(it) },
-                    onOpenBatterySettings = { host.openBatteryOptimizationSettings() },
-                    onCheckUpdates = { host.checkForUpdates() },
-                    onClearWebData = { confirmingClearData = true },
+                    ShellSectionHeader(stringResource(R.string.shell_server_display_section))
+                    DisplayAndBackgroundCard(
+                        languageLabel = stringResource(languageLabelRes(currentLanguage)),
+                        followSystemFont = followSystemFont,
+                        fontSubtitle = if (followSystemFont) {
+                            stringResource(R.string.shell_server_font_scale_on, effectiveZoom)
+                        } else {
+                            stringResource(R.string.shell_server_font_scale_off)
+                        },
+                        keepAliveEnabled = keepAliveEnabled,
+                        batteryUnrestricted = batteryUnrestricted,
+                        enabled = !busy,
+                        onOpenLanguage = { languageDialogOpen = true },
+                        onToggleFontScale = { host.setFollowSystemFont(it) },
+                        onToggleKeepAlive = { host.setKeepAliveEnabled(it) },
+                        onOpenBatterySettings = { host.openBatteryOptimizationSettings() },
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    ShellSectionHeader(stringResource(R.string.shell_server_app_section))
+                    AppAndDataCard(
+                        versionLabel = stringResource(R.string.shell_server_version_subtitle, BuildConfig.VERSION_NAME),
+                        enabled = !busy,
+                        onCheckUpdates = { host.checkForUpdates() },
+                        onClearWebData = { confirmingClearData = true },
                 )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                     ShellPrimaryButton(
                         text = stringResource(R.string.shell_server_add),
                         enabled = !busy,
@@ -277,9 +287,11 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                 )
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { deleting = null }) {
-                    Text(stringResource(R.string.shell_server_cancel))
-                }
+                ShellDialogDismissButton(
+                    text = stringResource(R.string.shell_server_cancel),
+                    enabled = !busy,
+                    onClick = { deleting = null },
+                )
             },
         ) {
             Text(stringResource(R.string.shell_server_delete_confirm, profile.name.ifBlank { profile.baseUrl }))
@@ -300,9 +312,10 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                 )
             },
             dismissButton = {
-                TextButton(onClick = { confirmingClearData = false }) {
-                    Text(stringResource(R.string.shell_server_cancel))
-                }
+                ShellDialogDismissButton(
+                    text = stringResource(R.string.shell_server_cancel),
+                    onClick = { confirmingClearData = false },
+                )
             },
         ) {
             Text(stringResource(R.string.shell_server_clear_web_data_confirm))
@@ -431,57 +444,68 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                 onImeAction = ::submit,
                 fieldModifier = Modifier.focusRequester(nameFocus),
             )
-            Spacer(Modifier.height(4.dp))
-            Button(
-                enabled = !busy,
-                shape = ShellShapes.Button,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                onClick = ::submit,
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                }
-                Text(
-                    stringResource(if (busy) R.string.shell_server_checking else R.string.shell_server_save),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             if (onCancel == null) {
-                ShellSecondaryButton(
-                    text = stringResource(R.string.shell_update_check),
-                    enabled = !busy,
-                    onClick = { host.checkForUpdates() },
-                )
-                TextButton(
-                    enabled = !busy,
-                    onClick = { languageDialogOpen = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        stringResource(
-                            R.string.shell_server_language_summary,
-                            stringResource(languageLabelRes(currentLanguage)),
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                            TextButton(
+                                enabled = !busy,
+                                onClick = { host.checkForUpdates() },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            ) {
+                                Text(
+                                    stringResource(R.string.shell_update_check),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                enabled = !busy,
+                                onClick = { languageDialogOpen = true },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.shell_server_language_summary,
+                                        stringResource(languageLabelRes(currentLanguage)),
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                 }
-            } else {
-                ShellSecondaryButton(
-                    text = stringResource(R.string.shell_server_cancel),
-                    enabled = !busy,
-                    onClick = onCancel,
-                )
             }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Button(
+                        enabled = !busy,
+                        shape = ShellShapes.Button,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        onClick = ::submit,
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text(
+                            stringResource(if (busy) R.string.shell_server_checking else R.string.shell_server_save),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -501,14 +525,18 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
             onDismissRequest = { if (!busy) pending = null },
             title = stringResource(R.string.shell_server_probe_failed),
             confirmButton = {
-                Button(enabled = !busy, shape = ShellShapes.Button, onClick = { persist(value) }) {
-                    Text(stringResource(R.string.shell_server_save_anyway))
-                }
+                ShellDialogConfirmButton(
+                    text = stringResource(R.string.shell_server_save_anyway),
+                    enabled = !busy,
+                    onClick = { persist(value) },
+                )
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { pending = null }) {
-                    Text(stringResource(R.string.shell_server_cancel))
-                }
+                ShellDialogDismissButton(
+                    text = stringResource(R.string.shell_server_cancel),
+                    enabled = !busy,
+                    onClick = { pending = null },
+                )
             },
         ) {
             Text(stringResource(error ?: R.string.shell_server_unreachable))
@@ -516,6 +544,7 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServerCard(
     profile: ServerProfile,
@@ -529,107 +558,116 @@ private fun ServerCard(
 ) {
     var menuOpen by remember(profile.id) { mutableStateOf(false) }
     val title = profile.name.ifBlank { profile.baseUrl }
+    val activeBadgeText = when {
+        !selected -> null
+        activeRoute == ActiveRouteKind.LAN -> stringResource(
+            R.string.shell_server_current_route,
+            stringResource(R.string.shell_server_route_lan),
+        )
+        activeRoute == ActiveRouteKind.PRIMARY -> stringResource(
+            R.string.shell_server_current_route,
+            stringResource(R.string.shell_server_route_proxy),
+        )
+        else -> stringResource(R.string.shell_server_current)
+    }
     Card(
         onClick = onSelect, enabled = enabled,
         modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
         shape = ShellShapes.Card,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline,
         ),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.surface,
         ),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 6.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (selected || activeRoute != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (selected) Surface(
-                            shape = ShellShapes.Badge,
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ) {
-                            Text(
-                                stringResource(R.string.shell_server_current),
-                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                        }
-                        if (activeRoute != null) Surface(
-                            shape = ShellShapes.Badge,
-                            color = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (activeRoute == ActiveRouteKind.LAN) R.string.shell_server_route_lan
-                                    else R.string.shell_server_route_proxy,
-                                ),
-                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                        }
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, top = 14.dp, end = 4.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = ShellShapes.IconBox,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Dns, contentDescription = null, modifier = Modifier.size(20.dp))
                     }
                 }
-                Text(
-                    profile.baseUrl,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!profile.lanUrl.isNullOrBlank()) {
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        stringResource(R.string.shell_server_lan_line, profile.lanUrl),
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        profile.baseUrl,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                status?.let { currentStatus ->
-                    if (currentStatus.lan == null) {
-                        ServerStatusRow(currentStatus.primary)
-                    } else {
-                        ServerStatusRow(currentStatus.lan, prefix = stringResource(R.string.shell_server_route_lan))
-                        ServerStatusRow(currentStatus.primary, prefix = stringResource(R.string.shell_server_route_proxy))
+                Box {
+                    IconButton(enabled = enabled, onClick = { menuOpen = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.shell_server_more, title))
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen && enabled,
+                        onDismissRequest = { menuOpen = false },
+                        shape = ShellShapes.Field,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.shell_server_edit)) },
+                            onClick = { menuOpen = false; onEdit() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.shell_server_delete), color = MaterialTheme.colorScheme.error) },
+                            onClick = { menuOpen = false; onDelete() },
+                        )
                     }
                 }
             }
-            Box {
-                IconButton(enabled = enabled, onClick = { menuOpen = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.shell_server_more, title))
-                }
-                DropdownMenu(
-                    expanded = menuOpen && enabled,
-                    onDismissRequest = { menuOpen = false },
-                    shape = ShellShapes.Field,
-                    containerColor = MaterialTheme.colorScheme.surface,
+            if (activeBadgeText != null || status != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.shell_server_edit)) },
-                        onClick = { menuOpen = false; onEdit() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.shell_server_delete), color = MaterialTheme.colorScheme.error) },
-                        onClick = { menuOpen = false; onDelete() },
-                    )
+                    if (activeBadgeText != null) {
+                        Surface(
+                            shape = ShellShapes.Badge,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                            Text(
+                                activeBadgeText,
+                                Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    status?.let { currentStatus ->
+                        if (currentStatus.lan == null) {
+                            ServerStatusChip(currentStatus.primary)
+                        } else {
+                            ServerStatusChip(currentStatus.lan, prefix = stringResource(R.string.shell_server_route_lan))
+                            ServerStatusChip(currentStatus.primary, prefix = stringResource(R.string.shell_server_route_proxy))
+                        }
+                    }
                 }
             }
         }
@@ -637,7 +675,7 @@ private fun ServerCard(
 }
 
 @Composable
-private fun ServerStatusRow(status: ServerLatencyStatus, prefix: String? = null) {
+private fun ServerStatusChip(status: ServerLatencyStatus, prefix: String? = null) {
     val dark = isSystemInDarkTheme()
     val dotColor = when (status.kind) {
         ServerConnectionKind.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
@@ -650,16 +688,18 @@ private fun ServerStatusRow(status: ServerLatencyStatus, prefix: String? = null)
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val rawLabel = when (status.kind) {
+    val label = when (status.kind) {
         ServerConnectionKind.CHECKING -> stringResource(R.string.shell_server_status_checking)
-        ServerConnectionKind.ONLINE -> stringResource(
-            R.string.shell_server_status_online,
-            formatLatencyMs(status.latencyMs ?: 1L),
-        )
-        ServerConnectionKind.AUTH_REQUIRED -> stringResource(
-            R.string.shell_server_status_auth,
-            formatLatencyMs(status.latencyMs ?: 1L),
-        )
+        ServerConnectionKind.ONLINE -> if (prefix.isNullOrBlank()) {
+            stringResource(R.string.shell_server_status_online, formatLatencyMs(status.latencyMs ?: 1L))
+        } else {
+            "$prefix ${formatLatencyMs(status.latencyMs ?: 1L)}"
+        }
+        ServerConnectionKind.AUTH_REQUIRED -> if (prefix.isNullOrBlank()) {
+            stringResource(R.string.shell_server_status_auth, formatLatencyMs(status.latencyMs ?: 1L))
+        } else {
+            "$prefix ${formatLatencyMs(status.latencyMs ?: 1L)}"
+        }
         ServerConnectionKind.ISSUE -> when (status.problemRes) {
             R.string.shell_server_timeout -> stringResource(R.string.shell_server_status_timeout)
             R.string.shell_server_certificate -> stringResource(R.string.shell_server_status_cert)
@@ -667,10 +707,10 @@ private fun ServerStatusRow(status: ServerLatencyStatus, prefix: String? = null)
             R.string.shell_server_http_error -> stringResource(R.string.shell_server_status_http_error)
             R.string.shell_server_unrecognized -> stringResource(R.string.shell_server_status_unrecognized)
             else -> stringResource(R.string.shell_server_status_offline)
-        }
+        }.let { issue -> if (prefix.isNullOrBlank()) issue else "$prefix · $issue" }
     }
-    val label = if (prefix.isNullOrBlank()) rawLabel else "$prefix · $rawLabel"
     Row(
+        modifier = Modifier.padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -681,7 +721,7 @@ private fun ServerStatusRow(status: ServerLatencyStatus, prefix: String? = null)
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
         }
         Text(
             text = label,
@@ -694,7 +734,7 @@ private fun ServerStatusRow(status: ServerLatencyStatus, prefix: String? = null)
 }
 
 @Composable
-private fun PreferencesCard(
+private fun DisplayAndBackgroundCard(
     languageLabel: String,
     followSystemFont: Boolean,
     fontSubtitle: String,
@@ -705,8 +745,6 @@ private fun PreferencesCard(
     onToggleFontScale: (Boolean) -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
-    onCheckUpdates: () -> Unit,
-    onClearWebData: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -722,7 +760,7 @@ private fun PreferencesCard(
                 enabled = enabled,
                 onClick = onOpenLanguage,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            InsetRowDivider()
             PreferenceToggleRow(
                 icon = Icons.Outlined.FormatSize,
                 title = stringResource(R.string.shell_server_font_scale_title),
@@ -731,7 +769,7 @@ private fun PreferencesCard(
                 enabled = enabled,
                 onCheckedChange = onToggleFontScale,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            InsetRowDivider()
             PreferenceToggleRow(
                 icon = Icons.Outlined.NotificationsActive,
                 title = stringResource(R.string.shell_server_keepalive_title),
@@ -743,7 +781,7 @@ private fun PreferencesCard(
                 enabled = enabled,
                 onCheckedChange = onToggleKeepAlive,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            InsetRowDivider()
             PreferenceActionRow(
                 icon = Icons.Outlined.BatterySaver,
                 title = stringResource(R.string.shell_server_battery_title),
@@ -754,20 +792,60 @@ private fun PreferencesCard(
                 enabled = enabled,
                 onClick = onOpenBatterySettings,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+@Composable
+private fun AppAndDataCard(
+    versionLabel: String,
+    enabled: Boolean,
+    onCheckUpdates: () -> Unit,
+    onClearWebData: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ShellShapes.Card,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
             PreferenceActionRow(
                 icon = Icons.Outlined.SystemUpdate,
                 title = stringResource(R.string.shell_update_check),
+                subtitle = versionLabel,
                 enabled = enabled,
                 onClick = onCheckUpdates,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            InsetRowDivider()
             PreferenceActionRow(
                 icon = Icons.Outlined.CleaningServices,
                 title = stringResource(R.string.shell_server_clear_web_data),
                 enabled = enabled,
                 onClick = onClearWebData,
             )
+        }
+    }
+}
+
+@Composable
+private fun InsetRowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 60.dp),
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+@Composable
+private fun PreferenceIconBadge(icon: ImageVector) {
+    Surface(
+        shape = ShellShapes.IconBox,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(34.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -785,29 +863,28 @@ private fun PreferenceToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
+        PreferenceIconBadge(icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Switch(
+        ShellSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
@@ -827,27 +904,26 @@ private fun PreferenceActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
+        PreferenceIconBadge(icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -870,9 +946,10 @@ private fun LanguagePickerDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.shell_server_language_title),
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.shell_server_cancel))
-            }
+            ShellDialogDismissButton(
+                text = stringResource(R.string.shell_server_cancel),
+                onClick = onDismiss,
+            )
         },
     ) {
         Column(
@@ -940,6 +1017,18 @@ private fun ServerInput(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            } else null,
+            trailingIcon = if (value.isNotEmpty() && enabled) {
+                {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = stringResource(R.string.shell_server_clear_input),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             } else null,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
