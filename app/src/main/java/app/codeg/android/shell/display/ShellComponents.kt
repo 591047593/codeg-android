@@ -218,10 +218,6 @@ internal fun ShellSectionHeader(
         modifier = modifier.padding(horizontal = 4.dp),
     )
 }
-    ) {
-        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
 
 @Composable
 internal fun ShellDialog(
