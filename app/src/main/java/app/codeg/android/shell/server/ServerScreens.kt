@@ -1,7 +1,6 @@
 package app.codeg.android.shell.server
 
 import android.content.res.Configuration
-import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,9 +16,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.*
@@ -44,6 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.codeg.android.R
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.shell.ShellHost
@@ -58,39 +62,45 @@ import app.codeg.android.shell.display.ShellTopBar
 import app.codeg.android.shell.display.currentAppLanguage
 import app.codeg.android.shell.display.resolvedTextZoom
 import app.codeg.android.shell.display.setAppLanguage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.net.SocketTimeoutException
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLException
 
 @Composable
 internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () -> Unit) {
     val profiles by feature.profiles.collectAsState()
-    val current by feature.current.collectAsState()
+    val activeRoute by feature.activeRouteKind.collectAsState()
     val followSystemFont by host.followSystemFont.collectAsState()
+    val keepAliveEnabled by host.keepAliveEnabled.collectAsState()
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentLanguage = remember(configuration) { currentAppLanguage(context) }
     val effectiveZoom = resolvedTextZoom(followSystemFont, configuration.fontScale)
+    var batteryUnrestricted by remember { mutableStateOf(host.isIgnoringBatteryOptimizations()) }
     var editing by remember { mutableStateOf<ServerProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ServerProfile?>(null) }
     var confirmingClearData by remember { mutableStateOf(false) }
     var languageDialogOpen by remember { mutableStateOf(false) }
     var refreshToken by remember { mutableIntStateOf(0) }
-    var statuses by remember { mutableStateOf<Map<String, ServerLatencyStatus>>(emptyMap()) }
+    var statuses by remember { mutableStateOf<Map<String, ServerDualLatencyStatus>>(emptyMap()) }
     var probingAll by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryUnrestricted = host.isIgnoringBatteryOptimizations()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(profiles, refreshToken) {
         if (profiles.isEmpty()) {
@@ -99,17 +109,33 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
             return@LaunchedEffect
         }
         probingAll = true
-        statuses = profiles.associate { it.id to ServerLatencyStatus(ServerConnectionKind.CHECKING) }
+        statuses = profiles.associate { profile ->
+            val hasLan = !profile.lanUrl.isNullOrBlank()
+            profile.id to ServerDualLatencyStatus(
+                primary = ServerLatencyStatus(ServerConnectionKind.CHECKING),
+                lan = if (hasLan) ServerLatencyStatus(ServerConnectionKind.CHECKING) else null,
+            )
+        }
         supervisorScope {
             profiles.map { profile ->
                 async {
                     val origin = serverOrigin(profile.baseUrl)
-                    val status = if (origin == null) {
-                        ServerLatencyStatus(ServerConnectionKind.ISSUE, problemRes = R.string.shell_server_invalid)
-                    } else {
-                        probeLatency(origin)
+                    val lanOrigin = profile.lanUrl?.let(::serverOrigin)?.takeIf { it != origin }
+                    val primaryJob = async {
+                        if (origin == null) {
+                            ServerLatencyStatus(ServerConnectionKind.ISSUE, problemRes = R.string.shell_server_invalid)
+                        } else {
+                            probeServerLatency(origin)
+                        }
                     }
-                    statuses = statuses + (profile.id to status)
+                    val lanJob = lanOrigin?.let { lan ->
+                        async { probeServerLatency(lan, lanFastProbeClient) }
+                    }
+                    val dual = ServerDualLatencyStatus(
+                        primary = primaryJob.await(),
+                        lan = lanJob?.await(),
+                    )
+                    statuses = statuses + (profile.id to dual)
                 }
             }.awaitAll()
         }
@@ -155,9 +181,11 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 profiles.forEach { profile ->
+                    val isSelected = feature.selectedId == profile.id
                     ServerCard(
                         profile = profile,
-                        selected = serverOrigin(profile.baseUrl) == current && feature.selectedId == profile.id,
+                        selected = isSelected,
+                        activeRoute = if (isSelected && !profile.lanUrl.isNullOrBlank()) activeRoute else null,
                         status = statuses[profile.id],
                         enabled = !busy,
                         onSelect = {
@@ -192,9 +220,13 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                     } else {
                         stringResource(R.string.shell_server_font_scale_off)
                     },
+                    keepAliveEnabled = keepAliveEnabled,
+                    batteryUnrestricted = batteryUnrestricted,
                     enabled = !busy,
                     onOpenLanguage = { languageDialogOpen = true },
                     onToggleFontScale = { host.setFollowSystemFont(it) },
+                    onToggleKeepAlive = { host.setKeepAliveEnabled(it) },
+                    onOpenBatterySettings = { host.openBatteryOptimizationSettings() },
                     onCheckUpdates = { host.checkForUpdates() },
                     onClearWebData = { confirmingClearData = true },
                 )
@@ -276,14 +308,17 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
 @Composable
 internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: ServerProfile?, onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
     var address by rememberSaveable(profile?.id) { mutableStateOf(profile?.baseUrl ?: "") }
+    var lanAddress by rememberSaveable(profile?.id) { mutableStateOf(profile?.lanUrl ?: "") }
     var name by rememberSaveable(profile?.id) { mutableStateOf(profile?.name ?: "") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
+    var lanError by remember { mutableStateOf<Int?>(null) }
     var pending by remember { mutableStateOf<ServerProfile?>(null) }
     var languageDialogOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val currentLanguage = remember(configuration) { currentAppLanguage(context) }
+    val lanFocus = remember { FocusRequester() }
     val nameFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     fun persist(value: ServerProfile) {
@@ -298,12 +333,34 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
         if (busy) return
         val origin = serverOrigin(address)
         if (origin == null) { error = R.string.shell_server_invalid; return }
-        val value = ServerProfile(profile?.id ?: UUID.randomUUID().toString(), name.trim(), origin)
+        val rawLan = lanAddress.trim()
+        val lanOrigin = if (rawLan.isEmpty()) null else {
+            serverOrigin(rawLan) ?: run {
+                lanError = R.string.shell_server_invalid
+                return
+            }
+        }
+        val normalizedLan = lanOrigin?.takeIf { it != origin }
+        val value = ServerProfile(
+            id = profile?.id ?: UUID.randomUUID().toString(),
+            name = name.trim(),
+            baseUrl = origin,
+            lanUrl = normalizedLan,
+        )
         busy = true
         scope.launch {
-            val problem = probeDetailed(origin).problemRes
+            val primaryReport = probeServerDetailed(origin)
+            val primaryUsable = primaryReport.outcome == ServerProbeOutcome.READY
+            val lanUsable = if (!primaryUsable && normalizedLan != null) {
+                probeServerDetailed(normalizedLan, lanFastProbeClient).outcome == ServerProbeOutcome.READY
+            } else false
             busy = false
-            if (problem == null) persist(value) else { error = problem; pending = value }
+            if (primaryUsable || lanUsable) {
+                persist(value)
+            } else {
+                error = primaryReport.problemRes
+                pending = value
+            }
         }
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -346,7 +403,17 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                 placeholder = stringResource(R.string.shell_server_address_placeholder),
                 error = error?.let { stringResource(it) }, keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Next,
+                onImeAction = { lanFocus.requestFocus() },
+            )
+            ServerInput(
+                value = lanAddress, onValueChange = { lanAddress = it; lanError = null },
+                label = stringResource(R.string.shell_server_lan_address), enabled = !busy,
+                placeholder = stringResource(R.string.shell_server_lan_placeholder),
+                helperText = stringResource(R.string.shell_server_lan_helper),
+                error = lanError?.let { stringResource(it) }, keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Next,
                 onImeAction = { nameFocus.requestFocus() },
+                fieldModifier = Modifier.focusRequester(lanFocus),
             )
             ServerInput(
                 value = name, onValueChange = { name = it },
@@ -437,7 +504,8 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
 private fun ServerCard(
     profile: ServerProfile,
     selected: Boolean,
-    status: ServerLatencyStatus? = null,
+    activeRoute: ActiveRouteKind? = null,
+    status: ServerDualLatencyStatus? = null,
     enabled: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
@@ -485,6 +553,20 @@ private fun ServerCard(
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
+                    if (activeRoute != null) Surface(
+                        shape = ShellShapes.Badge,
+                        color = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                    ) {
+                        Text(
+                            stringResource(
+                                if (activeRoute == ActiveRouteKind.LAN) R.string.shell_server_route_lan
+                                else R.string.shell_server_route_proxy,
+                            ),
+                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
                 Text(
                     profile.baseUrl,
@@ -493,8 +575,22 @@ private fun ServerCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!profile.lanUrl.isNullOrBlank()) {
+                    Text(
+                        stringResource(R.string.shell_server_lan_line, profile.lanUrl),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 status?.let { currentStatus ->
-                    ServerStatusRow(currentStatus)
+                    if (currentStatus.lan == null) {
+                        ServerStatusRow(currentStatus.primary)
+                    } else {
+                        ServerStatusRow(currentStatus.lan, prefix = stringResource(R.string.shell_server_route_lan))
+                        ServerStatusRow(currentStatus.primary, prefix = stringResource(R.string.shell_server_route_proxy))
+                    }
                 }
             }
             Box {
@@ -517,7 +613,7 @@ private fun ServerCard(
 }
 
 @Composable
-private fun ServerStatusRow(status: ServerLatencyStatus) {
+private fun ServerStatusRow(status: ServerLatencyStatus, prefix: String? = null) {
     val dark = isSystemInDarkTheme()
     val dotColor = when (status.kind) {
         ServerConnectionKind.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
@@ -530,7 +626,7 @@ private fun ServerStatusRow(status: ServerLatencyStatus) {
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val label = when (status.kind) {
+    val rawLabel = when (status.kind) {
         ServerConnectionKind.CHECKING -> stringResource(R.string.shell_server_status_checking)
         ServerConnectionKind.ONLINE -> stringResource(
             R.string.shell_server_status_online,
@@ -549,6 +645,7 @@ private fun ServerStatusRow(status: ServerLatencyStatus) {
             else -> stringResource(R.string.shell_server_status_offline)
         }
     }
+    val label = if (prefix.isNullOrBlank()) rawLabel else "$prefix · $rawLabel"
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -577,9 +674,13 @@ private fun PreferencesCard(
     languageLabel: String,
     followSystemFont: Boolean,
     fontSubtitle: String,
+    keepAliveEnabled: Boolean,
+    batteryUnrestricted: Boolean,
     enabled: Boolean,
     onOpenLanguage: () -> Unit,
     onToggleFontScale: (Boolean) -> Unit,
+    onToggleKeepAlive: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onCheckUpdates: () -> Unit,
     onClearWebData: () -> Unit,
 ) {
@@ -598,38 +699,37 @@ private fun PreferencesCard(
                 onClick = onOpenLanguage,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = enabled) { onToggleFontScale(!followSystemFont) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.FormatSize,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        stringResource(R.string.shell_server_font_scale_title),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        fontSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = followSystemFont,
-                    onCheckedChange = onToggleFontScale,
-                    enabled = enabled,
-                )
-            }
+            PreferenceToggleRow(
+                icon = Icons.Outlined.FormatSize,
+                title = stringResource(R.string.shell_server_font_scale_title),
+                subtitle = fontSubtitle,
+                checked = followSystemFont,
+                enabled = enabled,
+                onCheckedChange = onToggleFontScale,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PreferenceToggleRow(
+                icon = Icons.Outlined.NotificationsActive,
+                title = stringResource(R.string.shell_server_keepalive_title),
+                subtitle = stringResource(
+                    if (keepAliveEnabled) R.string.shell_server_keepalive_on
+                    else R.string.shell_server_keepalive_off,
+                ),
+                checked = keepAliveEnabled,
+                enabled = enabled,
+                onCheckedChange = onToggleKeepAlive,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PreferenceActionRow(
+                icon = Icons.Outlined.BatterySaver,
+                title = stringResource(R.string.shell_server_battery_title),
+                subtitle = stringResource(
+                    if (batteryUnrestricted) R.string.shell_server_battery_unrestricted
+                    else R.string.shell_server_battery_restricted,
+                ),
+                enabled = enabled,
+                onClick = onOpenBatterySettings,
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             PreferenceActionRow(
                 icon = Icons.Outlined.SystemUpdate,
@@ -645,6 +745,49 @@ private fun PreferencesCard(
                 onClick = onClearWebData,
             )
         }
+    }
+}
+
+@Composable
+private fun PreferenceToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
     }
 }
 
@@ -745,6 +888,7 @@ private fun ServerInput(
     label: String,
     enabled: Boolean,
     placeholder: String = "",
+    helperText: String? = null,
     error: String? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done,
@@ -781,6 +925,11 @@ private fun ServerInput(
                 message, modifier = Modifier.padding(horizontal = 4.dp),
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
             )
+        } ?: helperText?.let { hint ->
+            Text(
+                hint, modifier = Modifier.padding(horizontal = 4.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
@@ -796,9 +945,13 @@ private fun ServerControlsPreview() {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(stringResource(R.string.shell_server_title), style = MaterialTheme.typography.titleLarge)
                 ServerCard(
-                    ServerProfile("preview", "T13Test", "http://127.0.0.1:3082"),
+                    ServerProfile("preview", "T13Test", "https://codeg.example.com", "http://192.168.1.10:3080"),
                     selected = true,
-                    status = ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = 14),
+                    activeRoute = ActiveRouteKind.LAN,
+                    status = ServerDualLatencyStatus(
+                        primary = ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = 46),
+                        lan = ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = 8),
+                    ),
                     enabled = true, onSelect = {}, onEdit = {}, onDelete = {},
                 )
                 ServerInput(
@@ -814,60 +967,5 @@ private fun ServerControlsPreview() {
                 ShellSecondaryButton(text = stringResource(R.string.shell_server_cancel), onClick = {})
             }
         }
-    }
-}
-
-private val probeClient = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
-    .readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS)
-    .followRedirects(false).followSslRedirects(false).build()
-
-private val latencyClient = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS)
-    .readTimeout(4, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS)
-    .followRedirects(false).followSslRedirects(false).build()
-
-private data class ProbeReport(
-    val outcome: ServerProbeOutcome? = null,
-    val problemRes: Int? = null,
-    val latencyMs: Long? = null,
-)
-
-private suspend fun probeDetailed(origin: String, client: OkHttpClient = probeClient): ProbeReport = withContext(Dispatchers.IO) {
-    val startedAt = SystemClock.elapsedRealtime()
-    try {
-        client.newCall(Request.Builder().url("$origin/").get().build()).execute().use { response ->
-            val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
-            val body = response.body
-            val sample = if (body == null || response.code !in 200..299) "" else body.byteStream().use { input ->
-                val bytes = ByteArray(64 * 1024)
-                var count = 0
-                while (count < bytes.size) {
-                    val read = input.read(bytes, count, bytes.size - count)
-                    if (read < 0) break
-                    count += read
-                }
-                String(bytes, 0, count, Charsets.UTF_8)
-            }
-            val outcome = classifyServerProbe(response.code, response.header("Content-Type").orEmpty(), sample)
-            val problem = when (outcome) {
-                ServerProbeOutcome.READY -> null
-                ServerProbeOutcome.AUTH_REQUIRED -> R.string.shell_server_auth_required
-                ServerProbeOutcome.NOT_FOUND -> R.string.shell_server_not_found
-                ServerProbeOutcome.SERVER_ERROR -> R.string.shell_server_http_error
-                ServerProbeOutcome.UNRECOGNIZED -> R.string.shell_server_unrecognized
-            }
-            ProbeReport(outcome = outcome, problemRes = problem, latencyMs = elapsed)
-        }
-    } catch (_: SocketTimeoutException) { ProbeReport(problemRes = R.string.shell_server_timeout) }
-    catch (_: java.io.InterruptedIOException) { ProbeReport(problemRes = R.string.shell_server_timeout) }
-    catch (_: SSLException) { ProbeReport(problemRes = R.string.shell_server_certificate) }
-    catch (_: java.io.IOException) { ProbeReport(problemRes = R.string.shell_server_unreachable) }
-}
-
-private suspend fun probeLatency(origin: String): ServerLatencyStatus {
-    val report = probeDetailed(origin, latencyClient)
-    return when (report.outcome) {
-        ServerProbeOutcome.READY -> ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = report.latencyMs)
-        ServerProbeOutcome.AUTH_REQUIRED -> ServerLatencyStatus(ServerConnectionKind.AUTH_REQUIRED, latencyMs = report.latencyMs)
-        else -> ServerLatencyStatus(ServerConnectionKind.ISSUE, latencyMs = report.latencyMs, problemRes = report.problemRes)
     }
 }

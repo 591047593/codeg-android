@@ -2,4 +2,10 @@
 <resources>
     <string name="shell_notify_channel">Codeg</string>
     <string name="shell_notify_channel_description">Agent errors, permission requests and other Codeg alerts</string>
+    <string name="shell_notify_keepalive_channel">Background connection</string>
+    <string name="shell_notify_keepalive_channel_description">Silent persistent notification that helps keep the WebSocket alive in the background</string>
+    <string name="shell_notify_keepalive_title">Codeg background connection active</string>
+    <string name="shell_notify_keepalive_title_server">Connected · %1$s</string>
+    <string name="shell_notify_keepalive_body">Keeping background notifications ready</string>
+    <string name="shell_notify_keepalive_stop">Stop</string>
 </resources>

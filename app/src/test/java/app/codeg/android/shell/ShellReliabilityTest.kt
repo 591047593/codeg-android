@@ -3,9 +3,13 @@ package app.codeg.android.shell
 import app.codeg.android.core.update.UpdateCheckPolicy
 import app.codeg.android.shell.display.resolvedTextZoom
 import app.codeg.android.shell.error.PageRetryGate
+import app.codeg.android.shell.server.ActiveRouteKind
+import app.codeg.android.shell.server.ServerConnectionKind
+import app.codeg.android.shell.server.ServerLatencyStatus
 import app.codeg.android.shell.server.ServerProbeOutcome
 import app.codeg.android.shell.server.classifyServerProbe
 import app.codeg.android.shell.server.formatLatencyMs
+import app.codeg.android.shell.server.pickOptimalRoute
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -96,5 +100,37 @@ class ShellReliabilityTest {
         assertEquals("1 ms", formatLatencyMs(0L))
         assertEquals("42 ms", formatLatencyMs(42L))
         assertEquals("1.3 s", formatLatencyMs(1280L))
+    }
+
+    @Test fun optimalRoutePrefersFasterLanAndFailsOverToReverseProxy() {
+        val proxy = "https://codeg.example.com"
+        val lan = "http://192.168.1.10:3080"
+        val online = { ms: Long -> ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = ms) }
+        val auth = { ms: Long -> ServerLatencyStatus(ServerConnectionKind.AUTH_REQUIRED, latencyMs = ms) }
+        val offline = ServerLatencyStatus(ServerConnectionKind.ISSUE)
+
+        val lanFaster = pickOptimalRoute(proxy, auth(55), lan, online(8))
+        assertEquals(lan, lanFaster.origin)
+        assertEquals(ActiveRouteKind.LAN, lanFaster.kind)
+
+        // Proxy clearly faster than LAN (beyond 25ms tie-breaker margin).
+        val proxyMuchFaster = pickOptimalRoute(proxy, online(15), lan, online(90))
+        assertEquals(proxy, proxyMuchFaster.origin)
+        assertEquals(ActiveRouteKind.PRIMARY, proxyMuchFaster.kind)
+
+        // Away from home: LAN unreachable, reverse proxy succeeds.
+        val failoverToProxy = pickOptimalRoute(proxy, auth(42), lan, offline, currentOrigin = lan)
+        assertEquals(proxy, failoverToProxy.origin)
+        assertEquals(ActiveRouteKind.PRIMARY, failoverToProxy.kind)
+
+        // Proxy down but LAN reachable.
+        val failoverToLan = pickOptimalRoute(proxy, offline, lan, online(12), currentOrigin = proxy)
+        assertEquals(lan, failoverToLan.origin)
+        assertEquals(ActiveRouteKind.LAN, failoverToLan.kind)
+
+        // Both unreachable keeps current route instead of thrashing.
+        val keepCurrent = pickOptimalRoute(proxy, offline, lan, offline, currentOrigin = lan)
+        assertEquals(lan, keepCurrent.origin)
+        assertEquals(ActiveRouteKind.LAN, keepCurrent.kind)
     }
 }

@@ -6,14 +6,21 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.codeg.android.BuildConfig
 import app.codeg.android.R
 import app.codeg.android.core.datastore.ServerProfile
@@ -27,7 +34,11 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -67,22 +78,39 @@ class ServerFeature : ShellFeature {
 
     private val state = MutableStateFlow<String?>(null)
     val current: StateFlow<String?> = state
+    private val routeKindState = MutableStateFlow(ActiveRouteKind.PRIMARY)
+    internal val activeRouteKind: StateFlow<ActiveRouteKind> = routeKindState.asStateFlow()
     internal val profiles = MutableStateFlow<List<ServerProfile>>(emptyList())
     internal var selectedId: String? = null
         private set
     @Volatile private var hostSummary: HostSummary? = null
     @Volatile private var nativeSnapshot = NativeSnapshot()
+    private var hostRef: ShellHost? = null
     private lateinit var store: ServerStore
     private lateinit var secrets: SecretStore
     private val migrating = mutableSetOf<String>()
     internal val ready = MutableStateFlow(false)
     internal val startupFailed = MutableStateFlow(false)
     private var startupJob: Job? = null
+    private var routeCheckJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkKey: String? = null
+    private var lastErrorFailoverAt: Long = 0L
 
     override fun onCreate(host: ShellHost) {
+        hostRef = host
         val deps = EntryPointAccessors.fromApplication(host.activity.applicationContext, ServerDependencies::class.java)
         store = deps.serverStore()
         secrets = deps.secretStore()
+        registerNetworkObserver(host)
+        host.activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) {
+                routeCheckJob?.cancel()
+                routeCheckJob = null
+                unregisterNetworkObserver(host)
+                hostRef = null
+            }
+        })
         retryStartup(host)
         val intent = Intent(ACTION).setClassName(host.activity.packageName, "app.codeg.android.MainActivity")
         // Launcher shortcuts are optional; restrictions must not prevent startup.
@@ -112,24 +140,158 @@ class ServerFeature : ShellFeature {
     }
 
     internal suspend fun savedProfile(origin: String): ServerProfile? =
-        store.profiles.first().firstOrNull { serverOrigin(it.baseUrl) == origin }
+        store.profiles.first().firstOrNull {
+            serverOrigin(it.baseUrl) == origin ||
+                (!it.lanUrl.isNullOrBlank() && serverOrigin(it.lanUrl) == origin)
+        }
 
-    private suspend fun refresh() {
+    internal fun activeLabel(context: Context): String? {
+        val summary = hostSummary ?: return null
+        val profile = profiles.value.firstOrNull { it.id == selectedId }
+        val hasLan = !profile?.lanUrl.isNullOrBlank()
+        if (!hasLan) return summary.name
+        val routeTag = context.getString(
+            if (routeKindState.value == ActiveRouteKind.LAN) R.string.shell_server_route_lan
+            else R.string.shell_server_route_proxy,
+        )
+        return "${summary.name} · $routeTag"
+    }
+
+    private suspend fun refresh(preferredOrigin: String? = null) {
         val list = store.profiles.first()
         val selected = store.selectedId.first()
         val profile = list.firstOrNull { it.id == selected } ?: list.firstOrNull()
         if (profile?.id != selected) store.select(profile?.id)
         profiles.value = list
         selectedId = profile?.id
-        val origin = profile?.baseUrl?.let(::serverOrigin)
-        hostSummary = if (profile != null && origin != null) {
-            val fallbackName = origin.toHttpUrlOrNull()?.let { url ->
-                val defaultPort = if (url.isHttps) 443 else 80
-                if (url.port == defaultPort) url.host else "${url.host}:${url.port}"
-            } ?: origin
-            HostSummary(profile.id, profile.name.ifBlank { fallbackName }, origin)
-        } else null
-        state.value = origin
+        val primaryOrigin = profile?.baseUrl?.let(::serverOrigin)
+        val lanOrigin = profile?.lanUrl?.let(::serverOrigin)?.takeIf { it != primaryOrigin }
+        if (profile == null || primaryOrigin == null) {
+            hostSummary = null
+            routeKindState.value = ActiveRouteKind.PRIMARY
+            state.value = null
+            hostRef?.syncKeepAliveNotification()
+            return
+        }
+        val selection = when {
+            lanOrigin == null -> OptimalRouteSelection(primaryOrigin, ActiveRouteKind.PRIMARY)
+            preferredOrigin == lanOrigin -> OptimalRouteSelection(lanOrigin, ActiveRouteKind.LAN)
+            preferredOrigin == primaryOrigin -> OptimalRouteSelection(primaryOrigin, ActiveRouteKind.PRIMARY)
+            else -> resolveOptimalRoute(primaryOrigin, lanOrigin, currentOrigin = state.value)
+        }
+        publishSelection(profile, selection)
+    }
+
+    private fun publishSelection(profile: ServerProfile, selection: OptimalRouteSelection) {
+        val fallbackName = selection.origin.toHttpUrlOrNull()?.let { url ->
+            val defaultPort = if (url.isHttps) 443 else 80
+            if (url.port == defaultPort) url.host else "${url.host}:${url.port}"
+        } ?: selection.origin
+        hostSummary = HostSummary(profile.id, profile.name.ifBlank { fallbackName }, selection.origin)
+        routeKindState.value = selection.kind
+        state.value = selection.origin
+        hostRef?.syncKeepAliveNotification()
+    }
+
+    private suspend fun resolveOptimalRoute(
+        primaryOrigin: String,
+        lanOrigin: String,
+        currentOrigin: String?,
+    ): OptimalRouteSelection {
+        if (!canReachLanTransport()) {
+            return OptimalRouteSelection(primaryOrigin, ActiveRouteKind.PRIMARY)
+        }
+        return coroutineScope {
+            val lanDeferred = async { probeServerLatency(lanOrigin, lanFastProbeClient) }
+            val primaryDeferred = async { probeServerLatency(primaryOrigin, serverLatencyClient) }
+            pickOptimalRoute(
+                primaryOrigin = primaryOrigin,
+                primaryStatus = primaryDeferred.await(),
+                lanOrigin = lanOrigin,
+                lanStatus = lanDeferred.await(),
+                currentOrigin = currentOrigin,
+            )
+        }
+    }
+
+    private fun canReachLanTransport(): Boolean {
+        val host = hostRef ?: return true
+        val manager = host.activity.getSystemService(ConnectivityManager::class.java) ?: return true
+        val capabilities = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) } ?: return true
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    }
+
+    private fun registerNetworkObserver(host: ShellHost) {
+        val manager = host.activity.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return
+                val wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                val eth = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                val vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                val cell = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                val key = "${network.networkHandle}:$wifi:$eth:$vpn:$cell"
+                val previous = lastNetworkKey
+                lastNetworkKey = key
+                if (previous != null && previous != key) {
+                    scheduleRouteRecheck(host, delayMs = 1200L, showToast = true)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                lastNetworkKey = "lost"
+            }
+        }
+        runCatching {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkObserver(host: ShellHost) {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            host.activity.getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(callback)
+        }
+    }
+
+    private fun scheduleRouteRecheck(host: ShellHost, delayMs: Long, showToast: Boolean) {
+        val profile = profiles.value.firstOrNull { it.id == selectedId } ?: return
+        val primaryOrigin = serverOrigin(profile.baseUrl) ?: return
+        val lanOrigin = profile.lanUrl?.let(::serverOrigin)?.takeIf { it != primaryOrigin } ?: return
+        routeCheckJob?.cancel()
+        routeCheckJob = host.scope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            if (selectedId != profile.id) return@launch
+            val beforeOrigin = state.value
+            val selection = resolveOptimalRoute(primaryOrigin, lanOrigin, currentOrigin = beforeOrigin)
+            if (selectedId != profile.id) return@launch
+            if (selection.origin != beforeOrigin) {
+                publishSelection(profile, selection)
+                if (showToast && host.isWebContentVisible &&
+                    host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                ) {
+                    val routeName = host.activity.getString(
+                        if (selection.kind == ActiveRouteKind.LAN) R.string.shell_server_route_lan
+                        else R.string.shell_server_route_proxy,
+                    )
+                    val message = if (selection.latencyMs != null) {
+                        host.activity.getString(
+                            R.string.shell_server_auto_switched_latency,
+                            routeName,
+                            formatLatencyMs(selection.latencyMs),
+                        )
+                    } else {
+                        host.activity.getString(R.string.shell_server_auto_switched, routeName)
+                    }
+                    Toast.makeText(host.activity, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     internal suspend fun save(profile: ServerProfile) {
@@ -140,13 +302,25 @@ class ServerFeature : ShellFeature {
         refresh()
     }
 
-    internal suspend fun select(id: String) { store.select(id); refresh() }
+    internal suspend fun select(id: String, preferredOrigin: String? = null) {
+        store.select(id)
+        refresh(preferredOrigin = preferredOrigin)
+    }
+
     internal suspend fun delete(id: String) { store.delete(id); secrets.remove(id); refresh() }
 
     override fun onIntent(host: ShellHost, intent: Intent): Boolean {
         if (intent.action != ACTION) return false
         host.openServerManager()
         return true
+    }
+
+    override fun onReceivedError(host: ShellHost, view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (host.webView !== view || !request.isForMainFrame) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastErrorFailoverAt < 5_000L) return
+        lastErrorFailoverAt = now
+        scheduleRouteRecheck(host, delayMs = 300L, showToast = true)
     }
 
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {

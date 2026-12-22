@@ -12,4 +12,5 @@ data class ServerProfile(
     val id: String,
     val name: String,
     val baseUrl: String,
+    val lanUrl: String? = null,
 )

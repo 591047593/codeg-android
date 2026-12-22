@@ -2,4 +2,10 @@
 <resources>
     <string name="shell_notify_channel">Codeg</string>
     <string name="shell_notify_channel_description">智能体报错、权限请求及其它 Codeg 提醒</string>
+    <string name="shell_notify_keepalive_channel">后台连接保活</string>
+    <string name="shell_notify_keepalive_channel_description">静默常驻通知，用于减少后台切出后连接被系统回收</string>
+    <string name="shell_notify_keepalive_title">Codeg 后台连接已开启</string>
+    <string name="shell_notify_keepalive_title_server">已连接 · %1$s</string>
+    <string name="shell_notify_keepalive_body">保持后台连接以及时接收任务通知</string>
+    <string name="shell_notify_keepalive_stop">停止保活</string>
 </resources>

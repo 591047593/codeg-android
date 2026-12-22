@@ -6,12 +6,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
@@ -28,6 +30,9 @@ import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Web Notifications shim. Permission prompts originate only from explicit foreground requests. */
@@ -47,15 +52,29 @@ class NotifyFeature : ShellFeature {
     private val queuedWork = AtomicInteger()
     private lateinit var permissionLauncher: ActivityResultLauncher<String>
     private var requesting = false
+    private val keepAliveState = MutableStateFlow(false)
+    val keepAliveEnabled: StateFlow<Boolean> = keepAliveState.asStateFlow()
+    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     private class PendingTap(val id: String, val origin: String, val pageUrl: String, val at: Long)
     private var pendingTap: PendingTap? = null
     private var tapTimeout: Runnable? = null
 
     override fun onCreate(host: ShellHost) {
+        val prefs = host.activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        keepAliveState.value = prefs.getBoolean(KEY_KEEP_ALIVE, false)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { shared, key ->
+            if (key == KEY_KEEP_ALIVE) {
+                keepAliveState.value = shared.getBoolean(KEY_KEEP_ALIVE, false)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        prefsListener = listener
         host.activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_DESTROY) {
                 clearPendingTap()
+                prefsListener?.let { prefs.unregisterOnSharedPreferenceChangeListener(it) }
+                prefsListener = null
                 snapshot = Snapshot(permission = snapshot.permission)
             }
         })
@@ -67,6 +86,48 @@ class NotifyFeature : ShellFeature {
             requesting = false
             refreshPermission(host)
             updatePagePermission(host, settle = true)
+            syncKeepAlive(host)
+        }
+    }
+
+    fun setKeepAliveEnabled(host: ShellHost, enabled: Boolean) {
+        val prefs = host.activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_KEEP_ALIVE, enabled).apply()
+        keepAliveState.value = enabled
+        if (enabled) {
+            if (ContextCompat.checkSelfPermission(host.activity, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED && !requesting
+            ) {
+                requesting = true
+                prefs.edit().putBoolean(KEY_ASKED, true).apply()
+                runCatching { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    .onFailure { requesting = false }
+            }
+            syncKeepAlive(host)
+        } else {
+            KeepAliveService.stop(host.activity)
+        }
+    }
+
+    fun syncKeepAlive(host: ShellHost, serverLabel: String = host.activeServerLabel.orEmpty()) {
+        if (!keepAliveState.value || host.currentServerUrl == null) {
+            KeepAliveService.stop(host.activity)
+            return
+        }
+        if (host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            KeepAliveService.start(host.activity, serverLabel)
+        }
+    }
+
+    fun openBatteryOptimizationSettings(host: ShellHost) {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { host.activity.startActivity(intent) }.onFailure {
+            runCatching {
+                host.activity.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.parse("package:${host.activity.packageName}")),
+                )
+            }
         }
     }
 
@@ -130,6 +191,7 @@ class NotifyFeature : ShellFeature {
         snapshot = snapshot.copy(resumed = true)
         refreshPermission(host)
         updatePagePermission(host, settle = !requesting)
+        syncKeepAlive(host)
     }
 
     override fun onPause(host: ShellHost) {
@@ -210,7 +272,7 @@ class NotifyFeature : ShellFeature {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) return if (NotificationManagerCompat.from(context).areNotificationsEnabled()) "granted" else "denied"
-        val asked = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ASKED, false)
+        val asked = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_ASKED, false)
         return if (asked && !requesting) "denied" else "default"
     }
 
@@ -235,7 +297,7 @@ class NotifyFeature : ShellFeature {
         }
         if (requesting) return
         requesting = true
-        val prefs = host.activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = host.activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val wasAsked = prefs.getBoolean(KEY_ASKED, false)
         prefs.edit().putBoolean(KEY_ASKED, true).apply()
         try {
@@ -280,7 +342,12 @@ class NotifyFeature : ShellFeature {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setGroup(NOTIFICATION_GROUP)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         try {
             NotificationManagerCompat.from(context).notify(id, 0, notification)
@@ -347,13 +414,15 @@ class NotifyFeature : ShellFeature {
         }
     }
 
-    private companion object {
+    internal companion object {
         const val CHANNEL_ID = "codeg_web"
+        const val NOTIFICATION_GROUP = "codeg_web_messages"
         const val EXTRA_NOTIFICATION_ID = "app.codeg.android.extra.NOTIFICATION_ID"
         const val EXTRA_NOTIFICATION_ORIGIN = "app.codeg.android.extra.NOTIFICATION_SERVER_ORIGIN"
         const val EXTRA_NOTIFICATION_PAGE = "app.codeg.android.extra.NOTIFICATION_PAGE_URL"
-        const val PREFS = "shell_notify"
+        const val PREFS_NAME = "shell_notify"
         const val KEY_ASKED = "asked"
+        const val KEY_KEEP_ALIVE = "keep_alive_enabled"
         const val MAX_QUEUED_WORK = 32
         const val WORK_TTL_MS = 10_000L
         const val TAP_CALLBACK_TIMEOUT_MS = 2_000L

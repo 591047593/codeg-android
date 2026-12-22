@@ -39,6 +39,9 @@ interface ShellHost {
     /** Origin of the server being shown, e.g. `https://example.com:8443`, or null when none is chosen. */
     val currentServerUrl: String?
 
+    /** Human-readable label for the active server and route (e.g. "Home PC · LAN"). */
+    val activeServerLabel: String? get() = currentServerUrl
+
     /** False while a native management screen covers the retained web page. */
     val isWebContentVisible: Boolean get() = true
 
@@ -68,9 +71,25 @@ interface ShellHost {
 
     /** Update whether WebView text zoom follows the system font scale. */
     fun setFollowSystemFont(enabled: Boolean) {}
+
+    /** Whether the foreground keep-alive service is enabled for background notifications. */
+    val keepAliveEnabled: StateFlow<Boolean> get() = DefaultKeepAliveEnabled
+
+    /** Enable or disable the foreground keep-alive service. */
+    fun setKeepAliveEnabled(enabled: Boolean) {}
+
+    /** Refresh the keep-alive notification label when server or route changes. */
+    fun syncKeepAliveNotification() {}
+
+    /** True when the system is not restricting this app's background battery usage. */
+    fun isIgnoringBatteryOptimizations(): Boolean = false
+
+    /** Open Android's battery optimization settings screen. */
+    fun openBatteryOptimizationSettings() {}
 }
 
 private val DefaultFollowSystemFont = MutableStateFlow(true)
+private val DefaultKeepAliveEnabled = MutableStateFlow(false)
 
 /**
  * One self-contained capability of the shell. Every hook has a no-op default; a feature

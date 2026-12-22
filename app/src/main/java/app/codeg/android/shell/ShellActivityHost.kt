@@ -2,6 +2,7 @@ package app.codeg.android.shell
 
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -33,6 +34,8 @@ class ShellActivityHost(
     private var webViewServer: String? = null
 
     override val currentServerUrl: String? get() = features.server.current.value
+
+    override val activeServerLabel: String? get() = features.server.activeLabel(activity)
 
     private val managerOpen = MutableStateFlow(false)
     val serverManagerOpen: StateFlow<Boolean> = managerOpen.asStateFlow()
@@ -115,6 +118,19 @@ class ShellActivityHost(
 
     override fun setFollowSystemFont(enabled: Boolean) = features.display.setFollowSystemFont(this, enabled)
 
+    override val keepAliveEnabled: StateFlow<Boolean> get() = features.notify.keepAliveEnabled
+
+    override fun setKeepAliveEnabled(enabled: Boolean) = features.notify.setKeepAliveEnabled(this, enabled)
+
+    override fun syncKeepAliveNotification() = features.notify.syncKeepAlive(this, activeServerLabel.orEmpty())
+
+    override fun isIgnoringBatteryOptimizations(): Boolean = runCatching {
+        activity.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(activity.packageName) == true
+    }.getOrDefault(false)
+
+    override fun openBatteryOptimizationSettings() = features.notify.openBatteryOptimizationSettings(this)
+
     override fun clearWebData() {
         webView?.clearCache(true)
         webView?.clearHistory()
@@ -149,20 +165,36 @@ class ShellActivityHost(
                     if (!features.server.awaitInitialization() || request != targetRequest) return@withLock
                     val profile = features.server.savedProfile(normalized) ?: return@withLock
                     if (request != targetRequest) return@withLock
-                    val switching = currentServerUrl != normalized
+                    val sameProfileSelected = features.server.selectedId == profile.id && currentServerUrl != null
+                    // If this profile is already active on its other route (e.g. switched between
+                    // LAN and reverse proxy), rewrite the target onto the active origin.
+                    val activeOrigin = if (sameProfileSelected) currentServerUrl!! else normalized
+                    val activeTarget = if (activeOrigin != normalized) {
+                        val base = activeOrigin.toHttpUrlOrNull()
+                        if (base != null) {
+                            target.newBuilder()
+                                .scheme(base.scheme)
+                                .host(base.host)
+                                .port(base.port)
+                                .build()
+                                .toString()
+                        } else target.toString()
+                    } else target.toString()
+                    val effectiveRestore = activeOrigin to activeTarget
+                    val switching = !sameProfileSelected
                     if (switching) {
                         // refresh can publish the new server before select returns;
                         // its WebView factory must already have the destination.
-                        pendingTarget = restore
-                        features.server.select(profile.id)
+                        pendingTarget = effectiveRestore
+                        features.server.select(profile.id, preferredOrigin = normalized)
                     }
                     if (request != targetRequest) return@withLock
                     if (!switching) {
-                        if (webView == null || webViewServer != normalized) {
-                            pendingTarget = restore
+                        if (webView == null || webViewServer != activeOrigin) {
+                            pendingTarget = effectiveRestore
                         } else {
                             pendingTarget = null
-                            webView?.loadUrl(target.toString())
+                            webView?.loadUrl(activeTarget)
                         }
                     }
                     closeServerManager()
@@ -171,7 +203,7 @@ class ShellActivityHost(
                   catch (_: java.io.IOException) { /* Keep saved profiles and current page on read failure. */ }
                 finally {
                     // Never clear a newer/recreated view's pending destination.
-                    if (!restored && pendingTarget === restore) pendingTarget = null
+                    if (!restored && pendingTarget?.first == normalized) pendingTarget = null
                 }
             }
         }
