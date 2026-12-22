@@ -76,7 +76,9 @@ class UpdateFeature : ShellFeature {
             if (host.activity.packageManager.canRequestPackageInstalls()) install(host)
             else error = R.string.shell_update_install_failed
         }
-        check(host, manual = false)
+        val isColdStart = coldStartCheckPending
+        if (isColdStart) coldStartCheckPending = false
+        check(host, manual = false, coldStart = isColdStart)
     }
 
     fun checkNow(host: ShellHost) {
@@ -94,11 +96,11 @@ class UpdateFeature : ShellFeature {
         check(host, manual = true)
     }
 
-    private fun check(host: ShellHost, manual: Boolean) {
+    private fun check(host: ShellHost, manual: Boolean, coldStart: Boolean = false) {
         if (checking || downloading || update != null) return
         val prefs = preferences(host)
         if (!UpdateCheckPolicy.shouldCheck(System.currentTimeMillis(), prefs.getLong("last_success", 0),
-                prefs.getLong("last_failure", 0), manual)) return
+                prefs.getLong("last_failure", 0), manual, coldStart)) return
         checking = true
         host.scope.launch {
             try {
@@ -288,6 +290,7 @@ class UpdateFeature : ShellFeature {
 
     private companion object {
         const val SIX_HOURS = 6 * 60 * 60 * 1000L
+        var coldStartCheckPending = true
     }
 }
 

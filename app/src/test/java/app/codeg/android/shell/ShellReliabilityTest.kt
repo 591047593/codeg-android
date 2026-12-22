@@ -27,6 +27,9 @@ class ShellReliabilityTest {
     @Test fun manualUpdateCheckBypassesAutomaticCooldown() {
         assertTrue(UpdateCheckPolicy.shouldCheck(2_000_000, 1_999_000, 1_999_000, true))
     }
+    @Test fun coldStartCheckBypassesCooldownOncePerProcess() {
+        assertTrue(UpdateCheckPolicy.shouldCheck(2_000_000, 1_999_000, 1_999_000, manual = false, coldStart = true))
+    }
     @Test fun recoveryNeverStartsTwoPageLoadsAtOnce() {
         val gate = PageRetryGate()
         assertTrue(gate.begin())
