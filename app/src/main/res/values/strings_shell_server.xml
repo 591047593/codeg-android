@@ -37,4 +37,23 @@
     <string name="shell_server_clear_web_data_confirm">This clears cached pages, cookies, and web login sessions. Saved server addresses are kept.</string>
     <string name="shell_server_clear_confirm_action">Clear</string>
     <string name="shell_server_web_data_cleared">Web cache and login data cleared.</string>
+    <string name="shell_server_preferences_title">Preferences &amp; tools</string>
+    <string name="shell_server_language_title">App language</string>
+    <string name="shell_server_language_system">Follow system</string>
+    <string name="shell_server_language_zh">简体中文</string>
+    <string name="shell_server_language_en">English</string>
+    <string name="shell_server_language_summary">Language: %1$s</string>
+    <string name="shell_server_font_scale_title">Follow system font size</string>
+    <string name="shell_server_font_scale_on">Active (%1$d%%)</string>
+    <string name="shell_server_font_scale_off">Fixed at 100%</string>
+    <string name="shell_server_refresh_latency">Refresh connection latency</string>
+    <string name="shell_server_status_checking">Checking connection…</string>
+    <string name="shell_server_status_online">Online · %1$s</string>
+    <string name="shell_server_status_auth">Sign-in required · %1$s</string>
+    <string name="shell_server_status_offline">Unreachable</string>
+    <string name="shell_server_status_timeout">Timed out</string>
+    <string name="shell_server_status_cert">Certificate error</string>
+    <string name="shell_server_status_not_found">Not found (404)</string>
+    <string name="shell_server_status_http_error">Server error</string>
+    <string name="shell_server_status_unrecognized">Not a Codeg server</string>
 </resources>

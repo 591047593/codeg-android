@@ -111,6 +111,10 @@ class ShellActivityHost(
 
     override fun checkForUpdates() = features.update.checkNow(this)
 
+    override val followSystemFont: StateFlow<Boolean> get() = features.display.followSystemFont
+
+    override fun setFollowSystemFont(enabled: Boolean) = features.display.setFollowSystemFont(this, enabled)
+
     override fun clearWebData() {
         webView?.clearCache(true)
         webView?.clearHistory()

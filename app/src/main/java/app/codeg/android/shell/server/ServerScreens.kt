@@ -1,23 +1,39 @@
 package app.codeg.android.shell.server
 
 import android.content.res.Configuration
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -31,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import app.codeg.android.R
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.shell.ShellHost
+import app.codeg.android.shell.display.AppLanguage
 import app.codeg.android.shell.display.ShellDestructiveButton
 import app.codeg.android.shell.display.ShellDialog
 import app.codeg.android.shell.display.ShellPrimaryButton
@@ -38,8 +55,14 @@ import app.codeg.android.shell.display.ShellSecondaryButton
 import app.codeg.android.shell.display.ShellShapes
 import app.codeg.android.shell.display.ShellTheme
 import app.codeg.android.shell.display.ShellTopBar
+import app.codeg.android.shell.display.currentAppLanguage
+import app.codeg.android.shell.display.resolvedTextZoom
+import app.codeg.android.shell.display.setAppLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,13 +75,47 @@ import javax.net.ssl.SSLException
 internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () -> Unit) {
     val profiles by feature.profiles.collectAsState()
     val current by feature.current.collectAsState()
+    val followSystemFont by host.followSystemFont.collectAsState()
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val currentLanguage = remember(configuration) { currentAppLanguage(context) }
+    val effectiveZoom = resolvedTextZoom(followSystemFont, configuration.fontScale)
     var editing by remember { mutableStateOf<ServerProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ServerProfile?>(null) }
     var confirmingClearData by remember { mutableStateOf(false) }
+    var languageDialogOpen by remember { mutableStateOf(false) }
+    var refreshToken by remember { mutableIntStateOf(0) }
+    var statuses by remember { mutableStateOf<Map<String, ServerLatencyStatus>>(emptyMap()) }
+    var probingAll by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(profiles, refreshToken) {
+        if (profiles.isEmpty()) {
+            statuses = emptyMap()
+            probingAll = false
+            return@LaunchedEffect
+        }
+        probingAll = true
+        statuses = profiles.associate { it.id to ServerLatencyStatus(ServerConnectionKind.CHECKING) }
+        supervisorScope {
+            profiles.map { profile ->
+                async {
+                    val origin = serverOrigin(profile.baseUrl)
+                    val status = if (origin == null) {
+                        ServerLatencyStatus(ServerConnectionKind.ISSUE, problemRes = R.string.shell_server_invalid)
+                    } else {
+                        probeLatency(origin)
+                    }
+                    statuses = statuses + (profile.id to status)
+                }
+            }.awaitAll()
+        }
+        probingAll = false
+    }
+
     if (adding || editing != null) {
         ServerEditor(feature, host, editing, onDone = { adding = false; editing = null }, onCancel = { adding = false; editing = null })
         return
@@ -71,6 +128,27 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                 navigationLabel = stringResource(R.string.shell_server_close),
                 navigationEnabled = !busy,
                 onNavigate = onClose,
+                trailing = {
+                    if (profiles.isNotEmpty()) {
+                        IconButton(
+                            enabled = !busy && !probingAll,
+                            onClick = { refreshToken += 1 },
+                            modifier = Modifier.offset(x = 12.dp),
+                        ) {
+                            if (probingAll) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.shell_server_refresh_latency),
+                                )
+                            }
+                        }
+                    }
+                },
             )
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
@@ -80,6 +158,7 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                     ServerCard(
                         profile = profile,
                         selected = serverOrigin(profile.baseUrl) == current && feature.selectedId == profile.id,
+                        status = statuses[profile.id],
                         enabled = !busy,
                         onSelect = {
                             busy = true
@@ -98,34 +177,47 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.shell_server_preferences_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                PreferencesCard(
+                    languageLabel = stringResource(languageLabelRes(currentLanguage)),
+                    followSystemFont = followSystemFont,
+                    fontSubtitle = if (followSystemFont) {
+                        stringResource(R.string.shell_server_font_scale_on, effectiveZoom)
+                    } else {
+                        stringResource(R.string.shell_server_font_scale_off)
+                    },
+                    enabled = !busy,
+                    onOpenLanguage = { languageDialogOpen = true },
+                    onToggleFontScale = { host.setFollowSystemFont(it) },
+                    onCheckUpdates = { host.checkForUpdates() },
+                    onClearWebData = { confirmingClearData = true },
+                )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
                 ShellPrimaryButton(
                     text = stringResource(R.string.shell_server_add),
                     enabled = !busy,
                     onClick = { adding = true },
                 )
-                ShellSecondaryButton(
-                    text = stringResource(R.string.shell_update_check),
-                    enabled = !busy,
-                    onClick = { host.checkForUpdates() },
-                )
-                TextButton(
-                    enabled = !busy,
-                    onClick = { confirmingClearData = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                ) {
-                    Text(stringResource(R.string.shell_server_clear_web_data))
-                }
             }
         }
+    }
+    if (languageDialogOpen) {
+        LanguagePickerDialog(
+            current = currentLanguage,
+            onSelect = { selected ->
+                languageDialogOpen = false
+                setAppLanguage(context, selected)
+            },
+            onDismiss = { languageDialogOpen = false },
+        )
     }
     deleting?.let { profile ->
         ShellDialog(
@@ -188,6 +280,10 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
     var pending by remember { mutableStateOf<ServerProfile?>(null) }
+    var languageDialogOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val currentLanguage = remember(configuration) { currentAppLanguage(context) }
     val nameFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     fun persist(value: ServerProfile) {
@@ -205,7 +301,7 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
         val value = ServerProfile(profile?.id ?: UUID.randomUUID().toString(), name.trim(), origin)
         busy = true
         scope.launch {
-            val problem = probe(origin)
+            val problem = probeDetailed(origin).problemRes
             busy = false
             if (problem == null) persist(value) else { error = problem; pending = value }
         }
@@ -283,6 +379,21 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                     enabled = !busy,
                     onClick = { host.checkForUpdates() },
                 )
+                TextButton(
+                    enabled = !busy,
+                    onClick = { languageDialogOpen = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.shell_server_language_summary,
+                            stringResource(languageLabelRes(currentLanguage)),
+                        ),
+                    )
+                }
             } else {
                 ShellSecondaryButton(
                     text = stringResource(R.string.shell_server_cancel),
@@ -291,6 +402,16 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                 )
             }
         }
+    }
+    if (languageDialogOpen) {
+        LanguagePickerDialog(
+            current = currentLanguage,
+            onSelect = { selected ->
+                languageDialogOpen = false
+                setAppLanguage(context, selected)
+            },
+            onDismiss = { languageDialogOpen = false },
+        )
     }
     pending?.let { value ->
         ShellDialog(
@@ -316,6 +437,7 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
 private fun ServerCard(
     profile: ServerProfile,
     selected: Boolean,
+    status: ServerLatencyStatus? = null,
     enabled: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
@@ -371,6 +493,9 @@ private fun ServerCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                status?.let { currentStatus ->
+                    ServerStatusRow(currentStatus)
+                }
             }
             Box {
                 IconButton(enabled = enabled, onClick = { menuOpen = true }) {
@@ -389,6 +514,228 @@ private fun ServerCard(
             }
         }
     }
+}
+
+@Composable
+private fun ServerStatusRow(status: ServerLatencyStatus) {
+    val dark = isSystemInDarkTheme()
+    val dotColor = when (status.kind) {
+        ServerConnectionKind.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        ServerConnectionKind.ONLINE -> if (dark) Color(0xFF4ADE80) else Color(0xFF16A34A)
+        ServerConnectionKind.AUTH_REQUIRED -> if (dark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        ServerConnectionKind.ISSUE -> MaterialTheme.colorScheme.error
+    }
+    val textColor = if (status.kind == ServerConnectionKind.ISSUE) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when (status.kind) {
+        ServerConnectionKind.CHECKING -> stringResource(R.string.shell_server_status_checking)
+        ServerConnectionKind.ONLINE -> stringResource(
+            R.string.shell_server_status_online,
+            formatLatencyMs(status.latencyMs ?: 1L),
+        )
+        ServerConnectionKind.AUTH_REQUIRED -> stringResource(
+            R.string.shell_server_status_auth,
+            formatLatencyMs(status.latencyMs ?: 1L),
+        )
+        ServerConnectionKind.ISSUE -> when (status.problemRes) {
+            R.string.shell_server_timeout -> stringResource(R.string.shell_server_status_timeout)
+            R.string.shell_server_certificate -> stringResource(R.string.shell_server_status_cert)
+            R.string.shell_server_not_found -> stringResource(R.string.shell_server_status_not_found)
+            R.string.shell_server_http_error -> stringResource(R.string.shell_server_status_http_error)
+            R.string.shell_server_unrecognized -> stringResource(R.string.shell_server_status_unrecognized)
+            else -> stringResource(R.string.shell_server_status_offline)
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (status.kind == ServerConnectionKind.CHECKING) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(10.dp),
+                strokeWidth = 1.5.dp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PreferencesCard(
+    languageLabel: String,
+    followSystemFont: Boolean,
+    fontSubtitle: String,
+    enabled: Boolean,
+    onOpenLanguage: () -> Unit,
+    onToggleFontScale: (Boolean) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onClearWebData: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ShellShapes.Card,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            PreferenceActionRow(
+                icon = Icons.Outlined.Language,
+                title = stringResource(R.string.shell_server_language_title),
+                subtitle = languageLabel,
+                enabled = enabled,
+                onClick = onOpenLanguage,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled) { onToggleFontScale(!followSystemFont) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.FormatSize,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.shell_server_font_scale_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        fontSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = followSystemFont,
+                    onCheckedChange = onToggleFontScale,
+                    enabled = enabled,
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PreferenceActionRow(
+                icon = Icons.Outlined.SystemUpdate,
+                title = stringResource(R.string.shell_update_check),
+                enabled = enabled,
+                onClick = onCheckUpdates,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PreferenceActionRow(
+                icon = Icons.Outlined.CleaningServices,
+                title = stringResource(R.string.shell_server_clear_web_data),
+                enabled = enabled,
+                onClick = onClearWebData,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreferenceActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Icon(
+            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    current: AppLanguage,
+    onSelect: (AppLanguage) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ShellDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.shell_server_language_title),
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.shell_server_cancel))
+            }
+        },
+    ) {
+        AppLanguage.entries.forEach { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(ShellShapes.Field)
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RadioButton(
+                    selected = option == current,
+                    onClick = { onSelect(option) },
+                )
+                Text(
+                    stringResource(languageLabelRes(option)),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+private fun languageLabelRes(language: AppLanguage): Int = when (language) {
+    AppLanguage.SYSTEM -> R.string.shell_server_language_system
+    AppLanguage.ZH_CN -> R.string.shell_server_language_zh
+    AppLanguage.EN -> R.string.shell_server_language_en
 }
 
 @Composable
@@ -450,7 +797,9 @@ private fun ServerControlsPreview() {
                 Text(stringResource(R.string.shell_server_title), style = MaterialTheme.typography.titleLarge)
                 ServerCard(
                     ServerProfile("preview", "T13Test", "http://127.0.0.1:3082"),
-                    selected = true, enabled = true, onSelect = {}, onEdit = {}, onDelete = {},
+                    selected = true,
+                    status = ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = 14),
+                    enabled = true, onSelect = {}, onEdit = {}, onDelete = {},
                 )
                 ServerInput(
                     value = "ftp://example.com", onValueChange = {},
@@ -472,9 +821,21 @@ private val probeClient = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECO
     .readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS)
     .followRedirects(false).followSslRedirects(false).build()
 
-private suspend fun probe(origin: String): Int? = withContext(Dispatchers.IO) {
+private val latencyClient = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS)
+    .readTimeout(4, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS)
+    .followRedirects(false).followSslRedirects(false).build()
+
+private data class ProbeReport(
+    val outcome: ServerProbeOutcome? = null,
+    val problemRes: Int? = null,
+    val latencyMs: Long? = null,
+)
+
+private suspend fun probeDetailed(origin: String, client: OkHttpClient = probeClient): ProbeReport = withContext(Dispatchers.IO) {
+    val startedAt = SystemClock.elapsedRealtime()
     try {
-        probeClient.newCall(Request.Builder().url("$origin/").get().build()).execute().use { response ->
+        client.newCall(Request.Builder().url("$origin/").get().build()).execute().use { response ->
+            val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
             val body = response.body
             val sample = if (body == null || response.code !in 200..299) "" else body.byteStream().use { input ->
                 val bytes = ByteArray(64 * 1024)
@@ -486,16 +847,27 @@ private suspend fun probe(origin: String): Int? = withContext(Dispatchers.IO) {
                 }
                 String(bytes, 0, count, Charsets.UTF_8)
             }
-            when (classifyServerProbe(response.code, response.header("Content-Type").orEmpty(), sample)) {
+            val outcome = classifyServerProbe(response.code, response.header("Content-Type").orEmpty(), sample)
+            val problem = when (outcome) {
                 ServerProbeOutcome.READY -> null
                 ServerProbeOutcome.AUTH_REQUIRED -> R.string.shell_server_auth_required
                 ServerProbeOutcome.NOT_FOUND -> R.string.shell_server_not_found
                 ServerProbeOutcome.SERVER_ERROR -> R.string.shell_server_http_error
                 ServerProbeOutcome.UNRECOGNIZED -> R.string.shell_server_unrecognized
             }
+            ProbeReport(outcome = outcome, problemRes = problem, latencyMs = elapsed)
         }
-    } catch (_: SocketTimeoutException) { R.string.shell_server_timeout }
-    catch (_: java.io.InterruptedIOException) { R.string.shell_server_timeout }
-    catch (_: SSLException) { R.string.shell_server_certificate }
-    catch (_: java.io.IOException) { R.string.shell_server_unreachable }
+    } catch (_: SocketTimeoutException) { ProbeReport(problemRes = R.string.shell_server_timeout) }
+    catch (_: java.io.InterruptedIOException) { ProbeReport(problemRes = R.string.shell_server_timeout) }
+    catch (_: SSLException) { ProbeReport(problemRes = R.string.shell_server_certificate) }
+    catch (_: java.io.IOException) { ProbeReport(problemRes = R.string.shell_server_unreachable) }
+}
+
+private suspend fun probeLatency(origin: String): ServerLatencyStatus {
+    val report = probeDetailed(origin, latencyClient)
+    return when (report.outcome) {
+        ServerProbeOutcome.READY -> ServerLatencyStatus(ServerConnectionKind.ONLINE, latencyMs = report.latencyMs)
+        ServerProbeOutcome.AUTH_REQUIRED -> ServerLatencyStatus(ServerConnectionKind.AUTH_REQUIRED, latencyMs = report.latencyMs)
+        else -> ServerLatencyStatus(ServerConnectionKind.ISSUE, latencyMs = report.latencyMs, problemRes = report.problemRes)
+    }
 }

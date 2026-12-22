@@ -1,9 +1,11 @@
 package app.codeg.android.shell
 
 import app.codeg.android.core.update.UpdateCheckPolicy
+import app.codeg.android.shell.display.resolvedTextZoom
 import app.codeg.android.shell.error.PageRetryGate
 import app.codeg.android.shell.server.ServerProbeOutcome
 import app.codeg.android.shell.server.classifyServerProbe
+import app.codeg.android.shell.server.formatLatencyMs
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -80,5 +82,19 @@ class ShellReliabilityTest {
         for (code in listOf(401, 403, 302)) assertEquals(ServerProbeOutcome.AUTH_REQUIRED, classifyServerProbe(code, "", ""))
         assertEquals(ServerProbeOutcome.NOT_FOUND, classifyServerProbe(404, "", ""))
         assertEquals(ServerProbeOutcome.SERVER_ERROR, classifyServerProbe(503, "", ""))
+    }
+
+    @Test fun textZoomFollowsSystemScaleWithinSafeBounds() {
+        assertEquals(100, resolvedTextZoom(followSystemFont = false, fontScale = 1.3f))
+        assertEquals(115, resolvedTextZoom(followSystemFont = true, fontScale = 1.15f))
+        assertEquals(85, resolvedTextZoom(followSystemFont = true, fontScale = 0.5f))
+        assertEquals(160, resolvedTextZoom(followSystemFont = true, fontScale = 2.0f))
+        assertEquals(100, resolvedTextZoom(followSystemFont = true, fontScale = Float.NaN))
+    }
+
+    @Test fun latencyFormattingHandlesMillisecondsAndSeconds() {
+        assertEquals("1 ms", formatLatencyMs(0L))
+        assertEquals("42 ms", formatLatencyMs(42L))
+        assertEquals("1.3 s", formatLatencyMs(1280L))
     }
 }

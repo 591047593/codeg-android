@@ -1,5 +1,6 @@
 package app.codeg.android.shell.display
 
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -31,7 +32,17 @@ import app.codeg.android.R
 import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
 import java.util.UUID
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+
+/** Computes WebView textZoom (percentage) from system fontScale with safe bounds. */
+internal fun resolvedTextZoom(followSystemFont: Boolean, fontScale: Float): Int {
+    if (!followSystemFont || !fontScale.isFinite() || fontScale <= 0f) return 100
+    return (fontScale * 100f).roundToInt().coerceIn(85, 160)
+}
 
 /** Display adaptation only; the server remains responsible for the page's theme. */
 class DisplayFeature : ShellFeature {
@@ -39,8 +50,14 @@ class DisplayFeature : ShellFeature {
     private var lastWebColor: Int? = null
     private var nativeSurfaceActive by mutableStateOf(false)
     private var nativeSurfaceDark by mutableStateOf(false)
+    private val followFontState = MutableStateFlow(true)
+    val followSystemFont: StateFlow<Boolean> = followFontState.asStateFlow()
+
+    private fun prefs(host: ShellHost) =
+        host.activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun onCreate(host: ShellHost) {
+        followFontState.value = prefs(host).getBoolean(KEY_FOLLOW_SYSTEM_FONT, true)
         // enableEdgeToEdge already runs in MainActivity. Keep adjustResize so Android 11
         // dispatches IME insets; Compose consumes safe-drawing and IME insets once.
         WindowCompat.setDecorFitsSystemWindows(host.activity.window, false)
@@ -59,7 +76,7 @@ class DisplayFeature : ShellFeature {
             val view = host.webView
             if (view != null) {
                 view.dispatchConfigurationChanged(configuration)
-                view.settings.textZoom = 100
+                view.settings.textZoom = resolvedTextZoom(followFontState.value, configuration.fontScale)
                 view.post {
                     if (host.webView === view) observePage(host, view)
                 }
@@ -67,6 +84,15 @@ class DisplayFeature : ShellFeature {
                 applyBackground(host, initialColor(host))
             }
         }
+    }
+
+    fun setFollowSystemFont(host: ShellHost, enabled: Boolean) {
+        followFontState.value = enabled
+        prefs(host).edit().putBoolean(KEY_FOLLOW_SYSTEM_FONT, enabled).apply()
+        host.webView?.settings?.textZoom = resolvedTextZoom(
+            enabled,
+            host.activity.resources.configuration.fontScale,
+        )
     }
 
     /**
@@ -124,7 +150,10 @@ class DisplayFeature : ShellFeature {
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {
         documentToken = null
         lastWebColor = null
-        webView.settings.textZoom = 100
+        webView.settings.textZoom = resolvedTextZoom(
+            followFontState.value,
+            host.activity.resources.configuration.fontScale,
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             webView.settings.isAlgorithmicDarkeningAllowed = false
         }
@@ -239,6 +268,11 @@ class DisplayFeature : ShellFeature {
         if (host.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
         ) Color.rgb(10, 10, 10) else Color.WHITE
+
+    private companion object {
+        const val PREFS_NAME = "shell_display"
+        const val KEY_FOLLOW_SYSTEM_FONT = "follow_system_font_scale"
+    }
 }
 
 private fun sameOrigin(page: String?, server: String?): Boolean {

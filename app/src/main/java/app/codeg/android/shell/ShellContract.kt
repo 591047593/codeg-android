@@ -20,6 +20,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * What the shell offers to every [ShellFeature]. Implemented once by the activity;
@@ -60,7 +62,15 @@ interface ShellHost {
 
     /** Clear WebView cookies, web storage, and caches, then recreate the WebView. */
     fun clearWebData() {}
+
+    /** Whether WebView text zoom follows the system font scale. */
+    val followSystemFont: StateFlow<Boolean> get() = DefaultFollowSystemFont
+
+    /** Update whether WebView text zoom follows the system font scale. */
+    fun setFollowSystemFont(enabled: Boolean) {}
 }
+
+private val DefaultFollowSystemFont = MutableStateFlow(true)
 
 /**
  * One self-contained capability of the shell. Every hook has a no-op default; a feature
