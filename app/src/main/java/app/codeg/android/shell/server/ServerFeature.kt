@@ -25,7 +25,6 @@ import app.codeg.android.BuildConfig
 import app.codeg.android.R
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.datastore.ServerStore
-import app.codeg.android.core.security.SecretStore
 import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
 import dagger.hilt.EntryPoint
@@ -53,7 +52,6 @@ import java.util.UUID
 @InstallIn(SingletonComponent::class)
 interface ServerDependencies {
     fun serverStore(): ServerStore
-    fun secretStore(): SecretStore
 }
 
 internal fun serverOrigin(input: String): String? {
@@ -87,8 +85,6 @@ class ServerFeature : ShellFeature {
     @Volatile private var nativeSnapshot = NativeSnapshot()
     private var hostRef: ShellHost? = null
     private lateinit var store: ServerStore
-    private lateinit var secrets: SecretStore
-    private val migrating = mutableSetOf<String>()
     internal val ready = MutableStateFlow(false)
     internal val startupFailed = MutableStateFlow(false)
     private var startupJob: Job? = null
@@ -101,7 +97,6 @@ class ServerFeature : ShellFeature {
         hostRef = host
         val deps = EntryPointAccessors.fromApplication(host.activity.applicationContext, ServerDependencies::class.java)
         store = deps.serverStore()
-        secrets = deps.secretStore()
         registerNetworkObserver(host)
         host.activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_DESTROY) {
@@ -179,10 +174,21 @@ class ServerFeature : ShellFeature {
             preferredOrigin == primaryOrigin -> OptimalRouteSelection(primaryOrigin, ActiveRouteKind.PRIMARY)
             else -> resolveOptimalRoute(primaryOrigin, lanOrigin, currentOrigin = state.value)
         }
-        publishSelection(profile, selection)
+        publishSelection(profile, selection, preserveSameProfilePath = preferredOrigin == null)
     }
 
-    private fun publishSelection(profile: ServerProfile, selection: OptimalRouteSelection) {
+    private fun publishSelection(
+        profile: ServerProfile,
+        selection: OptimalRouteSelection,
+        preserveSameProfilePath: Boolean = false,
+    ) {
+        val previousId = hostSummary?.id
+        val previousOrigin = state.value
+        if (preserveSameProfilePath && previousId == profile.id &&
+            previousOrigin != null && previousOrigin != selection.origin
+        ) {
+            hostRef?.preservePathAcrossRouteSwitch(previousOrigin, selection.origin)
+        }
         val fallbackName = selection.origin.toHttpUrlOrNull()?.let { url ->
             val defaultPort = if (url.isHttps) 443 else 80
             if (url.port == defaultPort) url.host else "${url.host}:${url.port}"
@@ -271,7 +277,7 @@ class ServerFeature : ShellFeature {
             val selection = resolveOptimalRoute(primaryOrigin, lanOrigin, currentOrigin = beforeOrigin)
             if (selectedId != profile.id) return@launch
             if (selection.origin != beforeOrigin) {
-                publishSelection(profile, selection)
+                publishSelection(profile, selection, preserveSameProfilePath = true)
                 if (showToast && host.isWebContentVisible &&
                     host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
                 ) {
@@ -295,9 +301,6 @@ class ServerFeature : ShellFeature {
     }
 
     internal suspend fun save(profile: ServerProfile) {
-        val old = profiles.value.firstOrNull { it.id == profile.id }
-        // A token belongs to its original origin, never to an edited address.
-        if (old != null && serverOrigin(old.baseUrl) != profile.baseUrl) secrets.remove(profile.id)
         store.upsert(profile)
         refresh()
     }
@@ -307,7 +310,7 @@ class ServerFeature : ShellFeature {
         refresh(preferredOrigin = preferredOrigin)
     }
 
-    internal suspend fun delete(id: String) { store.delete(id); secrets.remove(id); refresh() }
+    internal suspend fun delete(id: String) { store.delete(id); refresh() }
 
     override fun onIntent(host: ShellHost, intent: Intent): Boolean {
         if (intent.action != ACTION) return false
@@ -397,36 +400,6 @@ class ServerFeature : ShellFeature {
             }
         }
         view.evaluateJavascript(nativeShellScript(origin, token), null)
-        val profile = profiles.value.firstOrNull { it.id == selectedId } ?: return
-        val prefs = host.activity.getSharedPreferences("shell_server_migrations", Context.MODE_PRIVATE)
-        val key = "${profile.id}:$origin"
-        if (prefs.getBoolean(key, false) || !migrating.add(key)) return
-        host.scope.launch {
-            val token = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { secrets.get(profile.id)?.takeIf { it.isNotBlank() } }
-            if (host.webView !== view || current.value != origin || serverOrigin(view.url ?: "") != origin) {
-                migrating.remove(key)
-                return@launch
-            }
-            val script = """
-                (function() {
-                  if (location.origin !== ${JSONObject.quote(origin)}) return 'retry';
-                  try {
-                    if (!localStorage.getItem('codeg_token') && ${token != null}) {
-                      localStorage.setItem('codeg_token', ${JSONObject.quote(token ?: "")});
-                      return 'reload';
-                    }
-                    return 'done';
-                  } catch (_) { return 'retry'; }
-                })()
-            """.trimIndent()
-            view.evaluateJavascript(script) { result ->
-                migrating.remove(key)
-                if (result == "\"done\"" || result == "\"reload\"") {
-                    prefs.edit().putBoolean(key, true).apply()
-                    if (result == "\"reload\"" && host.webView === view && current.value == origin && serverOrigin(view.url ?: "") == origin) view.reload()
-                }
-            }
-        }
     }
 
     @Composable

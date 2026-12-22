@@ -131,6 +131,20 @@ class ShellActivityHost(
 
     override fun openBatteryOptimizationSettings() = features.notify.openBatteryOptimizationSettings(this)
 
+    override fun preservePathAcrossRouteSwitch(oldOrigin: String, newOrigin: String) {
+        val page = runCatching { webView?.url?.toHttpUrlOrNull() }.getOrNull() ?: return
+        val oldUrl = oldOrigin.toHttpUrlOrNull() ?: return
+        val newUrl = newOrigin.toHttpUrlOrNull() ?: return
+        if (page.scheme != oldUrl.scheme || page.host != oldUrl.host || page.port != oldUrl.port) return
+        val carried = page.newBuilder()
+            .scheme(newUrl.scheme)
+            .host(newUrl.host)
+            .port(newUrl.port)
+            .build()
+            .toString()
+        pendingTarget = newOrigin to carried
+    }
+
     override fun clearWebData() {
         webView?.clearCache(true)
         webView?.clearHistory()

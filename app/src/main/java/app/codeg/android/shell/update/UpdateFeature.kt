@@ -62,6 +62,13 @@ class UpdateFeature : ShellFeature {
     private fun preferences(host: ShellHost) =
         host.activity.getSharedPreferences("shell_update", Context.MODE_PRIVATE)
 
+    override fun onCreate(host: ShellHost) {
+        val cacheDir = File(host.activity.cacheDir, "updates")
+        host.scope.launch(Dispatchers.IO) {
+            cleanupStaleUpdateFiles(cacheDir, BuildConfig.VERSION_CODE)
+        }
+    }
+
     override fun onResume(host: ShellHost) {
         if (BuildConfig.DEBUG) return
         if (awaitingPermission) {
@@ -295,3 +302,20 @@ private fun formatReleaseNotes(raw: String): String = raw
     }
     .joinToString("\n")
     .trim()
+
+/** Remove already-installed APKs and stale partial downloads from the update cache. */
+internal fun cleanupStaleUpdateFiles(directory: File, currentVersionCode: Int) {
+    val files = directory.listFiles() ?: return
+    val apkPattern = Regex("^build-(\\d+)\\.apk$")
+    for (entry in files) {
+        if (!entry.isFile) continue
+        val match = apkPattern.matchEntire(entry.name)
+        when {
+            entry.name.endsWith(".part") -> entry.delete()
+            match != null -> {
+                val code = match.groupValues[1].toIntOrNull()
+                if (code != null && code <= currentVersionCode) entry.delete()
+            }
+        }
+    }
+}

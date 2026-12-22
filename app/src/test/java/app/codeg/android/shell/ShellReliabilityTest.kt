@@ -10,6 +10,9 @@ import app.codeg.android.shell.server.ServerProbeOutcome
 import app.codeg.android.shell.server.classifyServerProbe
 import app.codeg.android.shell.server.formatLatencyMs
 import app.codeg.android.shell.server.pickOptimalRoute
+import app.codeg.android.shell.update.cleanupStaleUpdateFiles
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -132,5 +135,22 @@ class ShellReliabilityTest {
         val keepCurrent = pickOptimalRoute(proxy, offline, lan, offline, currentOrigin = lan)
         assertEquals(lan, keepCurrent.origin)
         assertEquals(ActiveRouteKind.LAN, keepCurrent.kind)
+    }
+
+    @Test fun staleUpdateCacheCleanupRemovesInstalledApksAndPartialsOnly() {
+        val dir = Files.createTempDirectory("codeg-update-cleanup-").toFile()
+        try {
+            val older = File(dir, "build-208.apk").apply { writeText("old") }
+            val current = File(dir, "build-209.apk").apply { writeText("cur") }
+            val newer = File(dir, "build-210.apk").apply { writeText("new") }
+            val partial = File(dir, "build-210.part").apply { writeText("part") }
+            cleanupStaleUpdateFiles(dir, currentVersionCode = 209)
+            assertFalse(older.exists())
+            assertFalse(current.exists())
+            assertFalse(partial.exists())
+            assertTrue(newer.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

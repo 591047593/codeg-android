@@ -3,9 +3,9 @@ package app.codeg.android.core.datastore
 import kotlinx.serialization.Serializable
 
 /**
- * A saved codeg server connection. The auth token is NOT stored here — it lives
- * in the [app.codeg.android.core.security.SecretStore], keyed by [id]. Mirrors
- * the iOS `ServerProfile` (Keychain-backed token).
+ * A saved codeg server connection with a primary (e.g. reverse-proxy) origin
+ * and an optional LAN origin for automatic route selection. Web login sessions
+ * live inside the WebView's origin storage.
  */
 @Serializable
 data class ServerProfile(

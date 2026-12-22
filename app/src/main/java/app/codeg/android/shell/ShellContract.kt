@@ -86,6 +86,9 @@ interface ShellHost {
 
     /** Open Android's battery optimization settings screen. */
     fun openBatteryOptimizationSettings() {}
+
+    /** Carry the current page path/query/fragment onto [newOrigin] when switching routes within the same server. */
+    fun preservePathAcrossRouteSwitch(oldOrigin: String, newOrigin: String) {}
 }
 
 private val DefaultFollowSystemFont = MutableStateFlow(true)
