@@ -147,39 +147,43 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
         return
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.safeDrawingPadding().padding(horizontal = 24.dp)) {
-            ShellTopBar(
-                title = stringResource(R.string.shell_server_title),
-                navigationIcon = Icons.Default.Close,
-                navigationLabel = stringResource(R.string.shell_server_close),
-                navigationEnabled = !busy,
-                onNavigate = onClose,
-                trailing = {
-                    if (profiles.isNotEmpty()) {
-                        IconButton(
-                            enabled = !busy && !probingAll,
-                            onClick = { refreshToken += 1 },
-                            modifier = Modifier.offset(x = 12.dp),
-                        ) {
-                            if (probingAll) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Outlined.Refresh,
-                                    contentDescription = stringResource(R.string.shell_server_refresh_latency),
-                                )
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+                ShellTopBar(
+                    title = stringResource(R.string.shell_server_title),
+                    navigationIcon = Icons.Default.Close,
+                    navigationLabel = stringResource(R.string.shell_server_close),
+                    navigationEnabled = !busy,
+                    onNavigate = onClose,
+                    trailing = {
+                        if (profiles.isNotEmpty()) {
+                            IconButton(
+                                enabled = !busy && !probingAll,
+                                onClick = { refreshToken += 1 },
+                            ) {
+                                if (probingAll) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(R.string.shell_server_refresh_latency),
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-            )
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                 profiles.forEach { profile ->
                     val isSelected = feature.selectedId == profile.id
                     ServerCard(
@@ -230,14 +234,15 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
                     onCheckUpdates = { host.checkForUpdates() },
                     onClearWebData = { confirmingClearData = true },
                 )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
-                ShellPrimaryButton(
-                    text = stringResource(R.string.shell_server_add),
-                    enabled = !busy,
-                    onClick = { adding = true },
-                )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                    ShellPrimaryButton(
+                        text = stringResource(R.string.shell_server_add),
+                        enabled = !busy,
+                        onClick = { adding = true },
+                    )
+                }
             }
         }
     }
@@ -364,39 +369,42 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
         }
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier
-                .safeDrawingPadding()
-                .imePadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (onCancel != null) {
-                ShellTopBar(
-                    title = stringResource(if (profile == null) R.string.shell_server_add else R.string.shell_server_edit_title),
-                    navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
-                    navigationLabel = stringResource(R.string.shell_server_cancel),
-                    navigationEnabled = !busy,
-                    onNavigate = onCancel,
-                )
-            } else {
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.shell_server_add),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
+        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+                if (onCancel != null) {
+                    ShellTopBar(
+                        title = stringResource(if (profile == null) R.string.shell_server_add else R.string.shell_server_edit_title),
+                        navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                        navigationLabel = stringResource(R.string.shell_server_cancel),
+                        navigationEnabled = !busy,
+                        onNavigate = onCancel,
                     )
-                    Text(
-                        stringResource(R.string.shell_server_setup_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-            }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (onCancel == null) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.shell_server_add),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                stringResource(R.string.shell_server_setup_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
             ServerInput(
                 value = address, onValueChange = { address = it; error = null },
                 label = stringResource(R.string.shell_server_address), enabled = !busy,
@@ -438,7 +446,11 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                     )
                     Spacer(Modifier.width(10.dp))
                 }
-                Text(stringResource(if (busy) R.string.shell_server_checking else R.string.shell_server_save))
+                Text(
+                    stringResource(if (busy) R.string.shell_server_checking else R.string.shell_server_save),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (onCancel == null) {
                 ShellSecondaryButton(
@@ -459,6 +471,8 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                             R.string.shell_server_language_summary,
                             stringResource(languageLabelRes(currentLanguage)),
                         ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             } else {
@@ -467,6 +481,8 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
                     enabled = !busy,
                     onClick = onCancel,
                 )
+            }
+                }
             }
         }
     }
@@ -527,45 +543,48 @@ private fun ServerCard(
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 6.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (selected) Surface(
-                        shape = ShellShapes.Badge,
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (selected || activeRoute != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            stringResource(R.string.shell_server_current),
-                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    if (activeRoute != null) Surface(
-                        shape = ShellShapes.Badge,
-                        color = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                    ) {
-                        Text(
-                            stringResource(
-                                if (activeRoute == ActiveRouteKind.LAN) R.string.shell_server_route_lan
-                                else R.string.shell_server_route_proxy,
-                            ),
-                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        if (selected) Surface(
+                            shape = ShellShapes.Badge,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                            Text(
+                                stringResource(R.string.shell_server_current),
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
+                        if (activeRoute != null) Surface(
+                            shape = ShellShapes.Badge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (activeRoute == ActiveRouteKind.LAN) R.string.shell_server_route_lan
+                                    else R.string.shell_server_route_proxy,
+                                ),
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 Text(
@@ -597,7 +616,12 @@ private fun ServerCard(
                 IconButton(enabled = enabled, onClick = { menuOpen = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.shell_server_more, title))
                 }
-                DropdownMenu(expanded = menuOpen && enabled, onDismissRequest = { menuOpen = false }) {
+                DropdownMenu(
+                    expanded = menuOpen && enabled,
+                    onDismissRequest = { menuOpen = false },
+                    shape = ShellShapes.Field,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.shell_server_edit)) },
                         onClick = { menuOpen = false; onEdit() },
@@ -851,25 +875,33 @@ private fun LanguagePickerDialog(
             }
         },
     ) {
-        AppLanguage.entries.forEach { option ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ShellShapes.Field)
-                    .clickable { onSelect(option) }
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                RadioButton(
-                    selected = option == current,
-                    onClick = { onSelect(option) },
-                )
-                Text(
-                    stringResource(languageLabelRes(option)),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AppLanguage.entries.forEach { option ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ShellShapes.Field)
+                        .clickable { onSelect(option) }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(
+                        selected = option == current,
+                        onClick = null,
+                    )
+                    Text(
+                        stringResource(languageLabelRes(option)),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
     }

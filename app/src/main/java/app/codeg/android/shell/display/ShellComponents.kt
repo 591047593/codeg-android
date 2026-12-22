@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -62,15 +61,14 @@ internal fun ShellTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (navigationIcon != null && onNavigate != null) {
-            // Offset aligns the 24dp glyph with the 24dp screen margin while keeping a 48dp touch target.
+            // 8dp row padding + 12dp IconButton internal inset = 20dp content edge alignment.
             IconButton(
                 enabled = navigationEnabled,
                 onClick = onNavigate,
-                modifier = Modifier.offset(x = (-12).dp),
             ) {
                 Icon(navigationIcon, contentDescription = navigationLabel)
             }
@@ -81,7 +79,9 @@ internal fun ShellTopBar(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = if (navigationIcon != null && onNavigate != null) 4.dp else 12.dp, end = 4.dp),
         )
         if (trailing != null) {
             trailing()
@@ -195,13 +195,15 @@ internal fun ShellStatusScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Box(
+        // Column + verticalScroll centers when content fits and scrolls cleanly from top when it overflows (e.g. landscape).
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),

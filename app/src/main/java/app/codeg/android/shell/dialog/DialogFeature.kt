@@ -151,7 +151,7 @@ class DialogFeature : ShellFeature {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = 240.dp)
                         .verticalScroll(rememberScrollState()),
                 )
             }

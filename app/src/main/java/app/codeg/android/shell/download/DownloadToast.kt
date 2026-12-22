@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -69,7 +70,12 @@ internal fun DownloadToast(notice: DownloadNotice, onDismiss: () -> Unit, onOpen
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             SwipeToDismissBox(
                 state = swipe,
-                modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 560.dp).fillMaxWidth(),
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth(),
                 backgroundContent = {},
             ) {
                 Surface(
@@ -100,6 +106,8 @@ internal fun DownloadToast(notice: DownloadNotice, onDismiss: () -> Unit, onOpen
                                     DownloadStatus.Error -> R.string.shell_download_failed
                                 }),
                                 style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 notice.detail,
@@ -109,7 +117,9 @@ internal fun DownloadToast(notice: DownloadNotice, onDismiss: () -> Unit, onOpen
                             )
                         }
                         if (notice.status == DownloadStatus.Success && notice.uri != null) {
-                            TextButton(onClick = onOpen) { Text(stringResource(R.string.shell_download_open)) }
+                            TextButton(onClick = onOpen) {
+                                Text(stringResource(R.string.shell_download_open), maxLines = 1)
+                            }
                         }
                     }
                 }

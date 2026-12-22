@@ -9,13 +9,12 @@ import android.net.Uri
 import android.os.Build
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,7 +113,9 @@ class DisplayFeature : ShellFeature {
     override fun webViewModifier(host: ShellHost): Modifier {
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
-        val safe = WindowInsets.safeDrawing
+        // Keep static chrome insets separate from IME; Android 16's WindowInsets.ime
+        // already animates frame-by-frame so an extra Compose animation would lag behind.
+        val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
         val ime = WindowInsets.ime
         val top = with(density) { safe.getTop(density).toDp() }
         // Mirror horizontal cutouts in landscape so centered columns and titlebars stay balanced.
@@ -126,13 +127,7 @@ class DisplayFeature : ShellFeature {
         }
         val safeBottom = with(density) { safe.getBottom(density).toDp() }
         val imeBottom = with(density) { ime.getBottom(density).toDp() }
-        val targetBottom = if (imeBottom > safeBottom) imeBottom else safeBottom
-        // Smooth keyboard transitions on OEM keyboards that jump directly to the final height.
-        val bottom by animateDpAsState(
-            targetValue = targetBottom,
-            animationSpec = tween(durationMillis = 160, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
-            label = "shell_webview_bottom_inset",
-        )
+        val bottom = if (imeBottom > safeBottom) imeBottom else safeBottom
         val extraImeDp = (imeBottom - safeBottom).coerceAtLeast(0.dp).value
         LaunchedEffect(extraImeDp) {
             host.webView?.let { view ->

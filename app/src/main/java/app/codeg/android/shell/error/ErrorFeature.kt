@@ -273,7 +273,7 @@ class ErrorFeature : ShellFeature {
             AnimatedVisibility(
                 visible = loading && reason == null,
                 exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().displayCutoutPadding(),
             ) {
                 if (progress == 0 || progress == 100) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))

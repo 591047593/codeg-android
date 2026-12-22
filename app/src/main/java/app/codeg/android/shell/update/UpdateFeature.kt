@@ -225,25 +225,37 @@ class UpdateFeature : ShellFeature {
             title = stringResource(R.string.shell_update_available, available.versionName),
             confirmButton = {
                 Button(enabled = !downloading, shape = ShellShapes.Button, onClick = { download(host) }) {
-                    Text(stringResource(R.string.shell_update_install))
+                    Text(stringResource(R.string.shell_update_install), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { if (downloading) cancelDownload() else dismiss(host) }) {
-                    Text(stringResource(if (downloading) R.string.shell_update_cancel_download else R.string.shell_update_later))
+                    Text(
+                        stringResource(if (downloading) R.string.shell_update_cancel_download else R.string.shell_update_later),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
             },
         ) {
+            // Scroll only the release notes; keep download status, progress bar, and errors pinned below.
             Column(
-                Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 Text(
                     formattedNotes.ifBlank { stringResource(R.string.shell_update_no_notes) },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (downloading) {
+            }
+            if (downloading) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
                         when (val state = downloadState) {
                             UpdateDownloadState.Testing -> stringResource(R.string.shell_update_testing_routes)
@@ -277,13 +289,13 @@ class UpdateFeature : ShellFeature {
                         )
                     }
                 }
-                error?.let {
-                    Text(
-                        stringResource(it),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+            }
+            error?.let {
+                Text(
+                    stringResource(it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
