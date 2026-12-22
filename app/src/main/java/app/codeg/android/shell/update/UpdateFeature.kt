@@ -238,7 +238,11 @@ class UpdateFeature : ShellFeature {
                     Text(
                         when (val state = downloadState) {
                             UpdateDownloadState.Testing -> stringResource(R.string.shell_update_testing_routes)
-                            is UpdateDownloadState.Downloading -> stringResource(R.string.shell_update_downloading_route, state.route)
+                            is UpdateDownloadState.Downloading -> if (state.latencyMs != null) {
+                                stringResource(R.string.shell_update_downloading_route_latency, state.route, state.latencyMs)
+                            } else {
+                                stringResource(R.string.shell_update_downloading_route, state.route)
+                            }
                             UpdateDownloadState.Verifying -> stringResource(R.string.shell_update_verifying)
                         },
                         style = MaterialTheme.typography.labelMedium,

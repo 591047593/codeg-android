@@ -7,9 +7,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -22,7 +21,7 @@ import kotlin.coroutines.coroutineContext
 
 sealed class UpdateDownloadState {
     data object Testing : UpdateDownloadState()
-    data class Downloading(val route: String) : UpdateDownloadState()
+    data class Downloading(val route: String, val latencyMs: Long? = null) : UpdateDownloadState()
     data object Verifying : UpdateDownloadState()
 }
 
@@ -41,9 +40,14 @@ internal fun githubUpdateRoutes(source: String): List<UpdateRoute> {
     val direct = url.toString()
     return listOf(
         UpdateRoute("GitHub", direct),
+        UpdateRoute("hk.gh-proxy.org", "https://hk.gh-proxy.org/$direct"),
+        UpdateRoute("edgeone.gh-proxy.org", "https://edgeone.gh-proxy.org/$direct"),
+        UpdateRoute("fastgit.cc", "https://fastgit.cc/$direct"),
         UpdateRoute("gh-proxy.com", "https://gh-proxy.com/$direct"),
-        UpdateRoute("ghfast.top", "https://ghfast.top/$direct"),
-        UpdateRoute("ghproxy.net", "https://ghproxy.net/$direct"),
+        UpdateRoute("ghfile.geekertao.top", "https://ghfile.geekertao.top/$direct"),
+        UpdateRoute("wget.la", "https://wget.la/$direct"),
+        UpdateRoute("gh-proxy.org", "https://gh-proxy.org/$direct"),
+        UpdateRoute("tvv.tw", "https://tvv.tw/$direct"),
     )
 }
 
@@ -55,6 +59,7 @@ internal class UpdateDownloadEngine(
     private val routesFor: (String) -> List<UpdateRoute> = ::githubUpdateRoutes,
     private val probeTimeoutMillis: Long = 6000,
     private val sampleByteCount: Int = 64 * 1024,
+    private val earlyReadyCount: Int = 3,
 ) {
     private val probeClient = client.newBuilder()
         .callTimeout(probeTimeoutMillis, TimeUnit.MILLISECONDS).build()
@@ -66,17 +71,14 @@ internal class UpdateDownloadEngine(
         onProgress: suspend (Float?) -> Unit = {},
     ): File = withContext(Dispatchers.IO) {
         require(update.size >= 4) { "Missing update size" }
-        val candidates = routesFor(update.apkUrl).distinctBy { it.url }.take(4)
+        val candidates = routesFor(update.apkUrl).distinctBy { it.url }.take(12)
         require(candidates.isNotEmpty()) { "No update routes configured" }
         onState(UpdateDownloadState.Testing)
         val expected = try { expectedDigest(update) } catch (e: IOException) {
             coroutineContext.ensureActive()
             throw UpdateDownloadException(UpdateFailureReason.TRUSTED_CHECKSUM, e)
         }
-        val ranked = coroutineScope {
-            candidates.map { route -> async { probe(route, update.size) } }
-                .awaitAll().filterNotNull().sortedBy { it.second }.map { it.first }
-        }
+        val ranked = measureRoutes(candidates, update.size)
         if (ranked.isEmpty()) throw UpdateDownloadException(UpdateFailureReason.NO_ROUTE)
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create update cache")
         val target = File(directory, "build-${update.versionCode}.apk")
@@ -84,9 +86,10 @@ internal class UpdateDownloadEngine(
         var lastFailure: IOException? = null
         var verificationFailed = false
         try {
-            for (route in ranked) {
+            for ((route, elapsedNanos) in ranked) {
                 coroutineContext.ensureActive()
-                onState(UpdateDownloadState.Downloading(route.name))
+                val latencyMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos).coerceAtLeast(1L)
+                onState(UpdateDownloadState.Downloading(route.name, latencyMs))
                 onProgress(null)
                 try {
                     transfer(route, update.size, partial, onProgress)
@@ -120,6 +123,45 @@ internal class UpdateDownloadEngine(
         } finally {
             partial.delete()
         }
+    }
+
+    /**
+     * Probes all candidate routes in parallel and returns valid routes sorted
+     * fastest-first. Once [earlyReadyCount] valid routes have responded (giving
+     * the fastest route plus measured fallbacks), remaining slow/hanging probes
+     * are cancelled immediately so downloading starts without waiting out timeouts.
+     */
+    private suspend fun measureRoutes(
+        candidates: List<UpdateRoute>,
+        size: Long,
+    ): List<Pair<UpdateRoute, Long>> = coroutineScope {
+        val targetReady = earlyReadyCount.coerceIn(1, candidates.size)
+        val results = Channel<Pair<UpdateRoute, Long>?>(candidates.size)
+        val jobs = candidates.map { route ->
+            launch {
+                val measured = probe(route, size)
+                results.trySend(measured)
+            }
+        }
+        val valid = mutableListOf<Pair<UpdateRoute, Long>>()
+        try {
+            var completed = 0
+            while (completed < candidates.size && valid.size < targetReady) {
+                val item = results.receive()
+                completed++
+                if (item != null) valid.add(item)
+            }
+            // Drain any additional probes that already finished in the same tick.
+            while (true) {
+                val received = results.tryReceive()
+                if (!received.isSuccess) break
+                received.getOrNull()?.let { valid.add(it) }
+            }
+        } finally {
+            jobs.forEach { it.cancel() }
+            results.close()
+        }
+        valid.sortedBy { it.second }
     }
 
     private suspend fun expectedDigest(update: AppUpdate): String {

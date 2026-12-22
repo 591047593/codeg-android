@@ -5,6 +5,7 @@
     <string name="shell_update_downloading">正在下载…</string>
     <string name="shell_update_testing_routes">正在测试下载线路…</string>
     <string name="shell_update_downloading_route">正在通过 %1$s 下载…</string>
+    <string name="shell_update_downloading_route_latency">正在通过 %1$s 下载（测速 %2$d ms）…</string>
     <string name="shell_update_verifying">正在校验更新包…</string>
     <string name="shell_update_install">下载并安装</string>
     <string name="shell_update_later">稍后</string>

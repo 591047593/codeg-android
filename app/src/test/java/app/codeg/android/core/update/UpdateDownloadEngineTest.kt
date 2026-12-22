@@ -164,6 +164,24 @@ class UpdateDownloadEngineTest {
         assertEquals(listOf("fast"), downloads.toList())
     }
 
+    @Test fun earlyCutoffStartsFastestRouteWithoutWaitingForHangingProxies() = runBlocking {
+        val hangingA = route("hanging-a", 4000)
+        val hangingB = route("hanging-b", 4000)
+        val medium = route("medium", 120)
+        val fast = route("fast", 10)
+        val backup = route("backup", 60)
+        val states = CopyOnWriteArrayList<UpdateDownloadState>()
+        val file = withTimeout(1500) {
+            engine(listOf(hangingA, medium, fast, hangingB, backup), timeout = 5000)
+                .download(update(), directory, onState = { states.add(it) })
+        }
+        assertArrayEquals(apk, file.readBytes())
+        assertEquals(listOf("fast"), downloads.toList())
+        val downloading = states.filterIsInstance<UpdateDownloadState.Downloading>().single()
+        assertEquals("fast", downloading.route)
+        assertNotNull(downloading.latencyMs)
+    }
+
     @Test fun cancellationDoesNotStartFallbackDownloads() = runBlocking {
         val job = launch(Dispatchers.IO) {
             try { engine(listOf(route("slow", 3000)), 5000).download(update(), directory) }
@@ -216,8 +234,9 @@ class UpdateDownloadEngineTest {
 
     @Test fun routeFactoryOnlyProxiesThisReposPublicHttpsReleaseApks() {
         val routes = githubUpdateRoutes(update().apkUrl)
-        assertEquals(4, routes.size)
+        assertEquals(9, routes.size)
         assertTrue(routes.any { it.url == update().apkUrl })
+        assertEquals(routes.size, routes.distinctBy { it.url }.size)
         for (url in listOf("http://github.com/591047593/codeg-android/releases/download/build-200/app.apk",
             "https://github.com/other/private/releases/download/build-1/app.apk",
             "https://user:test-password@github.com/591047593/codeg-android/releases/download/build-200/app.apk",
