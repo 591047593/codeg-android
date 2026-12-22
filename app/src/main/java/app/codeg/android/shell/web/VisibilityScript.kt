@@ -32,6 +32,7 @@ internal val visibilityScript = """
     if (hidden === background) return;
     background = hidden;
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    window.dispatchEvent(new Event(hidden ? 'blur' : 'focus'));
   };
   try {
     var descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
@@ -50,6 +51,18 @@ internal val visibilityScript = """
         return (real === 'hidden' || background) ? 'hidden' : real;
       }
     });
+    var nativeHasFocus = typeof Document.prototype.hasFocus === 'function'
+      ? Document.prototype.hasFocus
+      : (typeof document.hasFocus === 'function' ? document.hasFocus : null);
+    if (nativeHasFocus) {
+      Object.defineProperty(document, 'hasFocus', {
+        configurable: true,
+        value: function() {
+          if (background) return false;
+          return nativeHasFocus.call(document);
+        }
+      });
+    }
   } catch (_) {
     // A future WebView may seal these; the notification shim reads native state
     // directly, so only the page's own gates lose this signal.

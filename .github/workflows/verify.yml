@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Verify mobile token-rate layout in Chrome
+      - name: Run browser regression tests
         run: node --test scripts/test_*.cjs
 
       - name: Set up Java

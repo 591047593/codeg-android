@@ -43,12 +43,17 @@ class UpdateChecker(private val client: HttpClient = HttpClient(OkHttp) {
         fun parse(body: String, currentVersion: Int): AppUpdate? {
             val release = Json.parseToJsonElement(body).jsonArray.map { it.jsonObject }
                 .filter { it["draft"]?.jsonPrimitive?.booleanOrNull != true && it["prerelease"]?.jsonPrimitive?.booleanOrNull != true }
-                .mapNotNull { item -> versionCode(item["tag_name"]?.jsonPrimitive?.content.orEmpty())?.let { it to item } }
+                .mapNotNull { item ->
+                    val code = versionCode(item["tag_name"]?.jsonPrimitive?.content.orEmpty()) ?: return@mapNotNull null
+                    val assets = item["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+                    val apk = assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true }
+                        ?: return@mapNotNull null
+                    Triple(code, item, assets to apk)
+                }
                 .maxByOrNull { it.first } ?: return null
-            val (code, item) = release
+            val (code, item, assetPair) = release
             if (code <= currentVersion) return null
-            val assets = item["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
-            val apk = assets.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true } ?: return null
+            val (assets, apk) = assetPair
             val apkName = apk["name"]!!.jsonPrimitive.content
             val checksum = assets.firstOrNull { it["name"]?.jsonPrimitive?.content == "$apkName.sha256" }
             return AppUpdate("1.1.$code", code, item["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),

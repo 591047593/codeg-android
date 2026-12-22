@@ -2,9 +2,13 @@ package app.codeg.android.shell
 
 import android.content.Context
 import android.content.Intent
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+import app.codeg.android.R
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
@@ -106,6 +110,22 @@ class ShellActivityHost(
     }
 
     override fun checkForUpdates() = features.update.checkNow(this)
+
+    override fun clearWebData() {
+        webView?.clearCache(true)
+        webView?.clearHistory()
+        WebStorage.getInstance().deleteAllData()
+        val cookies = CookieManager.getInstance()
+        cookies.removeAllCookies {
+            cookies.flush()
+            activity.runOnUiThread {
+                if (activity.isDestroyed) return@runOnUiThread
+                pendingTarget = null
+                generation.value += 1
+                Toast.makeText(activity, R.string.shell_server_web_data_cleared, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     override fun openServerTarget(serverOrigin: String, targetUrl: String): Boolean {
         val source = serverOrigin.toHttpUrlOrNull() ?: return false

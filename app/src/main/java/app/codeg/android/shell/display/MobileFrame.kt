@@ -1,31 +1,20 @@
 package app.codeg.android.shell.display
 
 /**
- * Lay the WebView out the way a native app lays out a column, mirroring the
- * mobile frame dsh-go (`ui/shell/adaptive/adaptive_layout.dart`,
- * `ui/common/side_insets.dart`) uses for phones:
+ * Synchronizes the native shell's frame contract with the loaded Codeg page:
  *
- * - **Symmetric side insets.** A phone on its side reports its cutout on one
- *   edge only. The web root already pads for `env(safe-area-inset-*)`
- *   (`workspace/layout.tsx`, `globals.css`); with one edge unpadded, a centred
- *   column and the title bar's mirrored key pairs drift off the glass. The
- *   shell gives both sides the larger inset, as a landscape browser does.
- * - **One keyboard rule.** `viewport-fit=cover` plus `dvh` is not enough on a
- *   WebView: the keyboard is an overlay, not a layout inset, and the web CSS
- *   never mentions the IME. The shell adds the IME's bottom inset on the same
- *   root, so the composer stays above the keys; ImeFocus.kt still scrolls a
- *   focused editor into view for the in-page scroll case.
+ * - Exposes `window.__codegShell` (`platform`, `keyboardInset`) and dispatches
+ *   `codeg:shell-keyboard` so Codeg v0.57+ `/mobile` recognizes the Android
+ *   shell and reads the container-adjusted keyboard inset (`0` when Compose
+ *   already resized the WebView, preventing double keyboard padding).
+ * - Sets `--native-safe-*` variables on `:root` to the residual shell insets
+ *   (`0px` when Compose already applied symmetric safe-drawing padding).
+ * - When residual side/bottom insets are non-zero (e.g. an unpadded container),
+ *   applies symmetric horizontal padding and eased bottom padding to the web
+ *   safe-area root (`pt-[env(safe-area-inset-top)]`).
  *
- * The two insets are dp (as Compose measures them); they are written as px
- * payloads at the page's initial scale, so the browser's page zoom (text
- * scaling) still applies to the page as it did before.
- *
- * The root is the element carrying the web's compiled safe-area padding class
- * (`.pt-\[env\(safe-area-inset-top\)\]`). Computed styles cannot reveal
- * `env()` values while they are zero, so the class name is the signal;
- * Tailwind escapes it in the DOM as `pt-\[env\(safe-area-inset-top\)\]`.
- * Missing it only means no shell inset. Evaluated on every page finished; the
- * id guard keeps it to one stylesheet and one attribute.
+ * Evaluated on page start/finish and inset changes; id guards keep installation
+ * idempotent and restricted to the top document.
  */
 internal fun mobileFrameScript(sideInsetDp: Float, bottomInsetDp: Float): String {
     val side = sideInsetDp.coerceAtLeast(0f).toString()
@@ -34,13 +23,27 @@ internal fun mobileFrameScript(sideInsetDp: Float, bottomInsetDp: Float): String
         (() => {
           if (window !== window.top) return;
           if (!document.head) return;
+          const sidePx = +'${side}';
+          const bottomPx = +'${bottom}';
+          const docRoot = document.documentElement;
+          if (docRoot) {
+            docRoot.style.setProperty('--native-safe-top', '0px');
+            docRoot.style.setProperty('--native-safe-left', sidePx + 'px');
+            docRoot.style.setProperty('--native-safe-right', sidePx + 'px');
+            docRoot.style.setProperty('--native-safe-bottom', bottomPx + 'px');
+          }
+          const shell = (window.__codegShell && typeof window.__codegShell === 'object')
+            ? window.__codegShell
+            : (window.__codegShell = {});
+          shell.platform = 'android';
+          const nextKb = Math.max(0, Math.round(bottomPx));
+          if (shell.keyboardInset !== nextKb) {
+            shell.keyboardInset = nextKb;
+            window.dispatchEvent(new Event('codeg:shell-keyboard'));
+          }
           if (!document.getElementById('codeg-shell-mobile-frame')) {
             const style = document.createElement('style');
             style.id = 'codeg-shell-mobile-frame';
-            // The keyboard's inset eases in (dsh-go's `EasedKeyboardInset`):
-            // Chrome WebView reports the IME on every frame of its animation,
-            // but some phones only report the final height, which would jump
-            // the composer. 220ms ease-out matches the system's own curve.
             style.textContent = '[data-codeg-shell-frame] {' +
               ' box-sizing: border-box !important;' +
               ' transition: padding-bottom 220ms cubic-bezier(0.2, 0, 0, 1);' +
@@ -51,14 +54,23 @@ internal fun mobileFrameScript(sideInsetDp: Float, bottomInsetDp: Float): String
           }
           const previous = document.querySelector('[data-codeg-shell-frame]');
           if (previous) previous.removeAttribute('data-codeg-shell-frame');
-          // The document's own root: the first element the web pads for the
-          // safe area. Tailwind keeps the class name but escapes the brackets.
-          const root = Array.from(document.getElementsByTagName('*')).find((el) =>
-            /(^|\s)pt-\\\[env\\\(safe-area-inset-top\\\)\\](\s|$)/.test(el.className.baseVal ?? el.className ?? ''));
+          // Match real Tailwind HTML class names (`pt-[env(safe-area-inset-top)]`)
+          // as well as legacy escaped class fixtures.
+          const root = Array.from(document.getElementsByTagName('*')).find((el) => {
+            const cls = el.className && typeof el.className === 'object' ? el.className.baseVal : el.className;
+            if (!cls) return false;
+            const tokens = String(cls).split(/\s+/);
+            return tokens.includes('pt-[env(safe-area-inset-top)]') ||
+              tokens.includes('pt-\\[env\\(safe-area-inset-top\\)\\]');
+          });
           if (!root) return;
+          if (sidePx <= 0 && bottomPx <= 0) {
+            root.style.removeProperty('padding-left');
+            root.style.removeProperty('padding-right');
+            root.style.removeProperty('padding-bottom');
+            return;
+          }
           const px = (value) => { const n = parseFloat(value); return Number.isFinite(n) ? n : 0; };
-          const sidePx = +'${side}';
-          const bottomPx = +'${bottom}';
           // The web's own safe-area value first (it may exceed the shell's on a
           // notched device), never a shell value this script set earlier.
           const web = (side) => {

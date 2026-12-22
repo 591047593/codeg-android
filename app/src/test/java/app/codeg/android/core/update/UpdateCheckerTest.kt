@@ -32,6 +32,21 @@ class UpdateCheckerTest {
         assertNull(UpdateChecker.parse(release("null"), 199)!!.sha256)
     }
 
+    @Test fun fallsBackToNewestReleaseWithApkWhenLatestTagHasNoApk() {
+        val body = """
+            [
+              {"tag_name":"build-205","draft":false,"prerelease":false,"body":"Empty","assets":[]},
+              {"tag_name":"build-204","draft":false,"prerelease":false,"body":"Valid","assets":[
+                {"name":"app.apk","size":16384,"digest":null,
+                 "browser_download_url":"https://github.com/591047593/codeg-android/releases/download/build-204/app.apk"}
+              ]}
+            ]
+        """.trimIndent()
+        val update = UpdateChecker.parse(body, 200)!!
+        assertEquals(204, update.versionCode)
+        assertEquals("1.1.204", update.versionName)
+    }
+
     @Test fun successfulNoUpdateIsAnEmptyResultNotAnError() = runBlocking {
         val client = HttpClient(MockEngine { respond("[]", HttpStatusCode.OK) }) { expectSuccess = true }
         UpdateChecker(client).use { assertNull(it.check(200, manual = true)) }
