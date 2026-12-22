@@ -62,11 +62,7 @@ jobs:
           grep -Fqx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"
           tag="build-$VERSION_CODE"
           previous=$(git tag --merged HEAD --list 'build-*' | grep -E '^build-[0-9]+$' | sort -V | grep -vx "$tag" | tail -n 1 || true)
-          if [[ -n "$previous" ]]; then
-            git log --format='- %s' "$previous..HEAD" > "$RUNNER_TEMP/notes.md"
-          else
-            git log --format='- %s' HEAD > "$RUNNER_TEMP/notes.md"
-          fi
+          node "$GITHUB_WORKSPACE/scripts/gen_release_notes.cjs" --from "$previous" --to HEAD --output "$RUNNER_TEMP/notes.md"
           mkdir -p "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
           apk="codeg-android-$VERSION_NAME.apk"
