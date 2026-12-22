@@ -85,6 +85,8 @@ interface ShellFeature {
 
     // ---- WebViewClient ----
     fun shouldOverrideUrlLoading(host: ShellHost, view: WebView, request: WebResourceRequest): Boolean = false
+    /** Optional synthetic response (runs on a WebView IO thread; never touch [view] directly). */
+    fun shouldInterceptRequest(host: ShellHost, view: WebView, request: WebResourceRequest): WebResourceResponse? = null
     fun onPageStarted(host: ShellHost, view: WebView, url: String, favicon: Bitmap?) {}
     fun onPageFinished(host: ShellHost, view: WebView, url: String) {}
     fun doUpdateVisitedHistory(host: ShellHost, view: WebView, url: String, isReload: Boolean) {}

@@ -25,6 +25,9 @@ internal class ShellWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
         features.any { it.shouldOverrideUrlLoading(host, view, request) }
 
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+        features.firstNotNullOfOrNull { it.shouldInterceptRequest(host, view, request) }
+
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         features.forEach { it.onPageStarted(host, view, url, favicon) }
     }

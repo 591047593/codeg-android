@@ -86,9 +86,8 @@ android {
             signingConfig = signingConfigs.getByName("dev")
         }
         release {
-            // Scaffold milestone keeps shrinking off so the first builds are simple
-            // to reason about; turn on R8 + the ProGuard rules once features land.
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

@@ -1,11 +1,20 @@
 package app.codeg.android.shell.server
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.HapticFeedbackConstants
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.runtime.Composable
+import app.codeg.android.BuildConfig
 import app.codeg.android.R
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.datastore.ServerStore
@@ -23,7 +32,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.Locale
+import java.util.UUID
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -40,11 +53,25 @@ internal fun serverOrigin(input: String): String? {
 }
 
 class ServerFeature : ShellFeature {
+    private data class NativeSnapshot(
+        val token: String = "",
+        val origin: String? = null,
+        val view: WebView? = null,
+    )
+
+    private data class HostSummary(
+        val id: String,
+        val name: String,
+        val origin: String,
+    )
+
     private val state = MutableStateFlow<String?>(null)
     val current: StateFlow<String?> = state
     internal val profiles = MutableStateFlow<List<ServerProfile>>(emptyList())
     internal var selectedId: String? = null
         private set
+    @Volatile private var hostSummary: HostSummary? = null
+    @Volatile private var nativeSnapshot = NativeSnapshot()
     private lateinit var store: ServerStore
     private lateinit var secrets: SecretStore
     private val migrating = mutableSetOf<String>()
@@ -94,7 +121,15 @@ class ServerFeature : ShellFeature {
         if (profile?.id != selected) store.select(profile?.id)
         profiles.value = list
         selectedId = profile?.id
-        state.value = profile?.baseUrl?.let(::serverOrigin)
+        val origin = profile?.baseUrl?.let(::serverOrigin)
+        hostSummary = if (profile != null && origin != null) {
+            val fallbackName = origin.toHttpUrlOrNull()?.let { url ->
+                val defaultPort = if (url.isHttps) 443 else 80
+                if (url.port == defaultPort) url.host else "${url.host}:${url.port}"
+            } ?: origin
+            HostSummary(profile.id, profile.name.ifBlank { fallbackName }, origin)
+        } else null
+        state.value = origin
     }
 
     internal suspend fun save(profile: ServerProfile) {
@@ -114,9 +149,80 @@ class ServerFeature : ShellFeature {
         return true
     }
 
+    override fun onWebViewCreated(host: ShellHost, webView: WebView) {
+        nativeSnapshot = NativeSnapshot()
+        webView.addJavascriptInterface(NativeShellBridge(host, webView), "CodegShellNative")
+    }
+
+    override fun onRenderProcessGone(host: ShellHost, view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        if (nativeSnapshot.view === view) nativeSnapshot = NativeSnapshot()
+        return false
+    }
+
+    override fun onPageStarted(host: ShellHost, view: WebView, url: String, favicon: Bitmap?) {
+        if (host.webView !== view) return
+        val origin = current.value
+        if (origin != null && serverOrigin(url) == origin) {
+            val token = UUID.randomUUID().toString()
+            nativeSnapshot = NativeSnapshot(token = token, origin = origin, view = view)
+            view.evaluateJavascript(nativeShellScript(origin, token), null)
+        } else {
+            nativeSnapshot = NativeSnapshot()
+        }
+    }
+
+    override fun shouldInterceptRequest(
+        host: ShellHost,
+        view: WebView,
+        request: WebResourceRequest,
+    ): WebResourceResponse? {
+        val expectedOrigin = current.value ?: return null
+        val requestUrl = request.url.toString()
+        if (serverOrigin(requestUrl) != expectedOrigin) return null
+        val path = request.url.encodedPath ?: return null
+        if (!path.startsWith(NATIVE_PREFIX)) return null
+        // Reject cross-site or sandboxed-iframe (`Origin: null`) calls.
+        val secFetchSite = headerIgnoreCase(request.requestHeaders, "Sec-Fetch-Site")
+        if (secFetchSite != null && secFetchSite.equals("cross-site", ignoreCase = true)) {
+            return jsonWebResponse(403, """{"error":"forbidden"}""")
+        }
+        val reqOrigin = headerIgnoreCase(request.requestHeaders, "Origin")
+        if (reqOrigin != null && ("://" !in reqOrigin || serverOrigin(reqOrigin) != expectedOrigin)) {
+            return jsonWebResponse(403, """{"error":"forbidden"}""")
+        }
+        val endpoint = path.removePrefix(NATIVE_PREFIX)
+        val method = request.method.uppercase(Locale.ROOT)
+        if (endpoint == "info" && method == "GET") {
+            val payload = buildNativeInfoJson(expectedOrigin)
+                ?: return jsonWebResponse(503, """{"error":"unavailable"}""")
+            return jsonWebResponse(200, payload)
+        }
+        if (endpoint == "switcher" && method == "POST") {
+            host.activity.runOnUiThread {
+                val active = host.webView
+                if (!host.activity.isDestroyed && active === view &&
+                    current.value == expectedOrigin && serverOrigin(active.url.orEmpty()) == expectedOrigin
+                ) {
+                    host.openServerManager()
+                }
+            }
+            return emptyWebResponse(204)
+        }
+        return jsonWebResponse(404, """{"error":"not_supported"}""")
+    }
+
     override fun onPageFinished(host: ShellHost, view: WebView, url: String) {
         val origin = current.value ?: return
         if (serverOrigin(url) != origin || serverOrigin(view.url ?: "") != origin || host.webView !== view) return
+        val currentSnap = nativeSnapshot
+        val token = if (currentSnap.view === view && currentSnap.origin == origin && currentSnap.token.isNotEmpty()) {
+            currentSnap.token
+        } else {
+            UUID.randomUUID().toString().also {
+                nativeSnapshot = NativeSnapshot(token = it, origin = origin, view = view)
+            }
+        }
+        view.evaluateJavascript(nativeShellScript(origin, token), null)
         val profile = profiles.value.firstOrNull { it.id == selectedId } ?: return
         val prefs = host.activity.getSharedPreferences("shell_server_migrations", Context.MODE_PRIVATE)
         val key = "${profile.id}:$origin"
@@ -155,5 +261,120 @@ class ServerFeature : ShellFeature {
     @Composable
     fun ManagerScreen(host: ShellHost, onClose: () -> Unit) = ServerManager(this, host, onClose)
 
-    private companion object { const val ACTION = "app.codeg.android.action.MANAGE_SERVERS" }
+    private fun buildNativeInfoJson(expectedOrigin: String): String? {
+        val summary = hostSummary?.takeIf { it.origin == expectedOrigin } ?: return null
+        return JSONObject().apply {
+            put("contract", 1)
+            put("app", JSONObject().apply {
+                put("version", BuildConfig.VERSION_NAME)
+                put("platform", "android")
+            })
+            put("host", JSONObject().apply {
+                put("id", summary.id)
+                put("name", summary.name)
+            })
+            put("route", "direct")
+            put("features", JSONArray(listOf("switcher", "haptics", "open-external")))
+        }.toString()
+    }
+
+    private fun headerIgnoreCase(headers: Map<String, String>?, name: String): String? =
+        headers?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    private fun jsonWebResponse(status: Int, body: String): WebResourceResponse = WebResourceResponse(
+        "application/json",
+        "utf-8",
+        status,
+        reasonPhrase(status),
+        mapOf("Cache-Control" to "no-store"),
+        ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)),
+    )
+
+    private fun emptyWebResponse(status: Int): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        status,
+        reasonPhrase(status),
+        mapOf("Cache-Control" to "no-store"),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+    private fun reasonPhrase(status: Int): String = when (status) {
+        200 -> "OK"
+        204 -> "No Content"
+        403 -> "Forbidden"
+        404 -> "Not Found"
+        503 -> "Service Unavailable"
+        else -> "Error"
+    }
+
+    private inner class NativeShellBridge(private val host: ShellHost, private val view: WebView) {
+        private fun authorized(token: String): NativeSnapshot? {
+            val snap = nativeSnapshot
+            return snap.takeIf {
+                token.isNotEmpty() && token == it.token && it.origin != null && it.view === view
+            }
+        }
+
+        private fun isActiveOnUi(snap: NativeSnapshot): Boolean =
+            !host.activity.isDestroyed && host.webView === view &&
+                nativeSnapshot.token == snap.token && nativeSnapshot.view === view &&
+                current.value == snap.origin && serverOrigin(view.url.orEmpty()) == snap.origin
+
+        @JavascriptInterface
+        fun info(token: String): String? {
+            val snap = authorized(token) ?: return null
+            return buildNativeInfoJson(snap.origin!!)
+        }
+
+        @JavascriptInterface
+        fun openSwitcher(token: String): Boolean {
+            val snap = authorized(token) ?: return false
+            return view.post {
+                if (isActiveOnUi(snap)) host.openServerManager()
+            }
+        }
+
+        @JavascriptInterface
+        fun haptic(token: String, kind: String): Boolean {
+            val snap = authorized(token) ?: return false
+            val feedback = when (kind) {
+                "success" -> HapticFeedbackConstants.CONFIRM
+                "warning" -> HapticFeedbackConstants.REJECT
+                else -> HapticFeedbackConstants.CLOCK_TICK
+            }
+            return view.post {
+                if (isActiveOnUi(snap) && host.isWebContentVisible) {
+                    view.performHapticFeedback(feedback)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openExternal(token: String, url: String): Boolean {
+            val snap = authorized(token) ?: return false
+            val uri = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+            if (scheme !in setOf("http", "https", "mailto")) return false
+            if ((scheme == "http" || scheme == "https") && serverOrigin(uri.toString()) == snap.origin) {
+                return false
+            }
+            return view.post {
+                if (!isActiveOnUi(snap)) return@post
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    if (scheme == "http" || scheme == "https") addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+                try {
+                    host.activity.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                } catch (_: SecurityException) {
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val ACTION = "app.codeg.android.action.MANAGE_SERVERS"
+        const val NATIVE_PREFIX = "/__codeg_native/v1/"
+    }
 }
