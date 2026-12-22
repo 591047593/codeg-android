@@ -56,13 +56,16 @@ class DisplayFeature : ShellFeature {
                 nativeSurfaceDark = darkNow
                 applySystemBarsForColor(host, nativeColor(darkNow), host.webView, paintWebView = false)
             }
-            host.webView?.let { view ->
+            val view = host.webView
+            if (view != null) {
                 view.dispatchConfigurationChanged(configuration)
                 view.settings.textZoom = 100
                 view.post {
                     if (host.webView === view) observePage(host, view)
                 }
-            } ?: if (!nativeSurfaceActive) applyBackground(host, initialColor(host))
+            } else if (!nativeSurfaceActive) {
+                applyBackground(host, initialColor(host))
+            }
         }
     }
 
