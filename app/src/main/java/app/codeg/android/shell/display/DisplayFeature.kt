@@ -8,19 +8,23 @@ import android.net.Uri
 import android.os.Build
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import app.codeg.android.R
@@ -32,18 +36,13 @@ import org.json.JSONObject
 /** Display adaptation only; the server remains responsible for the page's theme. */
 class DisplayFeature : ShellFeature {
     private var documentToken: String? = null
-
-    /**
-     * Insets the page cannot see for itself, handed to it in CSS (see
-     * [mobileFrameScript]): the larger side inset on both edges in landscape, and
-     * the keyboard's height as a bottom inset.
-     */
-    private var sideInsetDp by mutableFloatStateOf(0f)
-    private var bottomInsetDp by mutableFloatStateOf(-1f)
+    private var lastWebColor: Int? = null
+    private var nativeSurfaceActive by mutableStateOf(false)
+    private var nativeSurfaceDark by mutableStateOf(false)
 
     override fun onCreate(host: ShellHost) {
         // enableEdgeToEdge already runs in MainActivity. Keep adjustResize so Android 11
-        // dispatches IME insets; Compose consumes overlapping navigation/IME padding once.
+        // dispatches IME insets; Compose consumes safe-drawing and IME insets once.
         WindowCompat.setDecorFitsSystemWindows(host.activity.window, false)
         applyBackground(host, initialColor(host))
         host.activity.addOnConfigurationChangedListener { configuration ->
@@ -51,48 +50,83 @@ class DisplayFeature : ShellFeature {
             // WebView recomputes isLightTheme / prefers-color-scheme. No page reload or JS
             // matchMedia shim: Chromium dispatches the real media-query change to the page.
             host.activity.theme.applyStyle(R.style.Theme_Codeg, true)
+            val darkNow = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                Configuration.UI_MODE_NIGHT_YES
+            if (nativeSurfaceActive) {
+                nativeSurfaceDark = darkNow
+                applySystemBarsForColor(host, nativeColor(darkNow), host.webView, paintWebView = false)
+            }
             host.webView?.let { view ->
                 view.dispatchConfigurationChanged(configuration)
                 view.settings.textZoom = 100
                 view.post {
                     if (host.webView === view) observePage(host, view)
                 }
-            } ?: applyBackground(host, initialColor(host))
+            } ?: if (!nativeSurfaceActive) applyBackground(host, initialColor(host))
+        }
+    }
+
+    /**
+     * Keep status/navigation bar icon contrast aligned with whichever layer is
+     * currently covering the screen: native Compose surfaces follow [ShellTheme],
+     * while the active WebView follows the page's reported background color.
+     */
+    fun syncNativeSurface(host: ShellHost, active: Boolean, darkTheme: Boolean) {
+        nativeSurfaceActive = active
+        nativeSurfaceDark = darkTheme
+        if (active) {
+            applySystemBarsForColor(host, nativeColor(darkTheme), host.webView, paintWebView = false)
+        } else {
+            applyBackground(host, lastWebColor ?: initialColor(host), host.webView)
         }
     }
 
     @Composable
-    override fun webViewModifier(host: ShellHost): Modifier =
-        Modifier.systemBarsPadding().displayCutoutPadding().imePadding()
-
-    @Composable
-    override fun Overlay(host: ShellHost) {
+    override fun webViewModifier(host: ShellHost): Modifier {
         val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
         val safe = WindowInsets.safeDrawing
-        val side = with(density) {
-            maxOf(safe.getLeft(density, LayoutDirection.Ltr), safe.getRight(density, LayoutDirection.Ltr)).toDp().value
+        val ime = WindowInsets.ime
+        val top = with(density) { safe.getTop(density).toDp() }
+        // Mirror horizontal cutouts in landscape so centered columns and titlebars stay balanced.
+        val horizontal = with(density) {
+            maxOf(
+                safe.getLeft(density, layoutDirection),
+                safe.getRight(density, layoutDirection),
+            ).toDp()
         }
-        val windowBottom = with(density) { safe.getBottom(density).toDp().value }
-        val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp().value }
-        val bottom = if (imeBottom > windowBottom) imeBottom else windowBottom
-        val changed = side != sideInsetDp || bottom != bottomInsetDp
-        sideInsetDp = side
-        if (changed) {
-            bottomInsetDp = bottom
+        val safeBottom = with(density) { safe.getBottom(density).toDp() }
+        val imeBottom = with(density) { ime.getBottom(density).toDp() }
+        val targetBottom = if (imeBottom > safeBottom) imeBottom else safeBottom
+        // Smooth keyboard transitions on OEM keyboards that jump directly to the final height.
+        val bottom by animateDpAsState(
+            targetValue = targetBottom,
+            animationSpec = tween(durationMillis = 160, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
+            label = "shell_webview_bottom_inset",
+        )
+        val extraImeDp = (imeBottom - safeBottom).coerceAtLeast(0.dp).value
+        LaunchedEffect(extraImeDp) {
             host.webView?.let { view ->
-                if (host.webView === view) view.evaluateJavascript(mobileFrameScript(side, bottom), null)
+                if (host.webView === view && sameOrigin(view.url, host.currentServerUrl)) {
+                    view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
+                }
             }
         }
+        return Modifier.padding(start = horizontal, top = top, end = horizontal, bottom = bottom)
     }
+
+    @Composable
+    override fun Overlay(host: ShellHost) {}
 
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {
         documentToken = null
-        bottomInsetDp = -1f
+        lastWebColor = null
         webView.settings.textZoom = 100
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             webView.settings.isAlgorithmicDarkeningAllowed = false
         }
-        applyBackground(host, initialColor(host), webView)
+        if (!nativeSurfaceActive) applyBackground(host, initialColor(host), webView)
+        else webView.setBackgroundColor(initialColor(host))
         webView.addJavascriptInterface(DisplayBridge(host, webView), "CodegShellDisplay")
         webView.addJavascriptInterface(MobileFrameBridge(host, webView), "CodegShellFrame")
         webView.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
@@ -113,6 +147,10 @@ class DisplayFeature : ShellFeature {
 
     override fun onPageStarted(host: ShellHost, view: WebView, url: String, favicon: Bitmap?) {
         documentToken = null
+        val serverUrl = host.currentServerUrl ?: return
+        if (host.webView === view && sameOrigin(url, serverUrl)) {
+            view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
+        }
     }
 
     override fun onPageFinished(host: ShellHost, view: WebView, url: String) {
@@ -128,7 +166,7 @@ class DisplayFeature : ShellFeature {
         view.evaluateJavascript(themeObserver(JSONObject.quote(token)), null)
         view.evaluateJavascript(imeFocusObserver, null)
         view.evaluateJavascript(touchActionsScript(), null)
-        if (bottomInsetDp >= 0f) view.evaluateJavascript(mobileFrameScript(sideInsetDp, bottomInsetDp), null)
+        view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
     }
 
     /** A viewport or zoom change the WebView handles itself (it reflows first); this
@@ -137,8 +175,8 @@ class DisplayFeature : ShellFeature {
         @JavascriptInterface
         fun apply() {
             view.post {
-                if (host.webView === view && bottomInsetDp >= 0f) {
-                    view.evaluateJavascript(mobileFrameScript(sideInsetDp, bottomInsetDp), null)
+                if (host.webView === view && sameOrigin(view.url, host.currentServerUrl)) {
+                    view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
                 }
             }
         }
@@ -155,18 +193,31 @@ class DisplayFeature : ShellFeature {
                     !sameOrigin(view.url, host.currentServerUrl)
                 ) return@post
                 if (red !in 0..255 || green !in 0..255 || blue !in 0..255) return@post
-                applyBackground(host, Color.rgb(red, green, blue), view)
+                val color = Color.rgb(red, green, blue)
+                lastWebColor = color
+                if (nativeSurfaceActive) view.setBackgroundColor(color)
+                else applyBackground(host, color, view)
             }
         }
     }
 
     @Suppress("DEPRECATION") // Platform bar colors remain needed on Android 11–14.
     private fun applyBackground(host: ShellHost, color: Int, view: WebView? = host.webView) {
+        applySystemBarsForColor(host, color, view, paintWebView = true)
+    }
+
+    @Suppress("DEPRECATION") // Platform bar colors remain needed on Android 11–14.
+    private fun applySystemBarsForColor(
+        host: ShellHost,
+        color: Int,
+        view: WebView?,
+        paintWebView: Boolean,
+    ) {
         val window = host.activity.window
         window.setBackgroundDrawable(ColorDrawable(color))
         // Paint the whole decor, including the strips outside the padded AndroidView.
         window.decorView.setBackgroundColor(color)
-        view?.setBackgroundColor(color)
+        if (paintWebView) view?.setBackgroundColor(color)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         window.isStatusBarContrastEnforced = false
@@ -177,6 +228,9 @@ class DisplayFeature : ShellFeature {
             isAppearanceLightNavigationBars = light
         }
     }
+
+    private fun nativeColor(darkTheme: Boolean): Int =
+        (if (darkTheme) DarkSurfaceBackground else LightSurfaceBackground).toArgb()
 
     private fun initialColor(host: ShellHost): Int =
         if (host.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==

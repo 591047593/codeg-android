@@ -57,6 +57,9 @@ interface ShellHost {
 
     /** Open the native manual update check and report its outcome. */
     fun checkForUpdates()
+
+    /** Clear WebView cookies, web storage, and caches, then recreate the WebView. */
+    fun clearWebData() {}
 }
 
 /**

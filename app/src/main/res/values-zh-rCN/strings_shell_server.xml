@@ -29,4 +29,12 @@
     <string name="shell_server_loading">正在读取已保存的服务器…</string>
     <string name="shell_server_startup_error">无法读取服务器配置。现有数据未被重置，可重试读取。</string>
     <string name="shell_server_retry">重试</string>
+    <string name="shell_server_address_placeholder">例如 http://192.168.1.10:3080</string>
+    <string name="shell_server_name_placeholder">例如 家里的电脑、办公室主机</string>
+    <string name="shell_server_setup_subtitle">填写局域网或 HTTPS 下的 Codeg 服务器地址以开始使用。</string>
+    <string name="shell_server_clear_web_data">清除网页缓存与登录数据</string>
+    <string name="shell_server_clear_web_data_title">清除网页数据？</string>
+    <string name="shell_server_clear_web_data_confirm">将清除网页缓存、Cookie 与本地登录态，并重新加载页面。已保存的服务器地址会保留。</string>
+    <string name="shell_server_clear_confirm_action">清除</string>
+    <string name="shell_server_web_data_cleared">已清除网页缓存与登录数据</string>
 </resources>

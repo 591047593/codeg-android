@@ -35,7 +35,8 @@ const fixtureCss = `
   .inner { padding: 8px; }
 `;
 
-const ROOT_CLASS = 'fixed inset-0 flex flex-col pt-\\[env\\(safe-area-inset-top\\)\\] pr-\\[env\\(safe-area-inset-right\\)\\] pb-\\[env\\(safe-area-inset-bottom\\)\\] pl-\\[env\\(safe-area-inset-left\\)\\]';
+// Real Tailwind HTML class tokens are unescaped; CSS selectors escape brackets.
+const ROOT_CLASS = 'fixed inset-0 flex flex-col pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]';
 
 function browserFixture(injection) {
   const encoded = JSON.stringify(injection).replaceAll('<', '\\u003c');
@@ -52,11 +53,18 @@ function browserFixture(injection) {
   const style = () => document.getElementById('codeg-shell-mobile-frame');
   const report = result => fetch('/results', { method: 'POST', body: JSON.stringify(result) });
   (async () => {
+    let kbEvents = 0;
+    window.addEventListener('codeg:shell-keyboard', () => { kbEvents += 1; });
     new Function(injection)();
     check('root marked', root().hasAttribute('data-codeg-shell-frame'), true);
     check('inner untouched', inner().hasAttribute('data-codeg-shell-frame'), false);
     check('left symmetric', pad(root(), 'Left'), '12px');
     check('right symmetric', pad(root(), 'Right'), '12px');
+    check('shell contract exposed', window.__codegShell && window.__codegShell.platform, 'android');
+    check('shell keyboard inset reported', window.__codegShell && window.__codegShell.keyboardInset, 40);
+    check('shell keyboard event fired once', kbEvents, 1);
+    check('native safe left css var set', document.documentElement.style.getPropertyValue('--native-safe-left'), '12px');
+    check('native safe bottom css var set', document.documentElement.style.getPropertyValue('--native-safe-bottom'), '40px');
     // The inset eases for 220ms; the fixture reads the settled value.
     await new Promise((resolve) => setTimeout(resolve, 300));
     check('bottom includes ime', pad(root(), 'Bottom'), '40px');
@@ -72,6 +80,13 @@ function browserFixture(injection) {
     new Function(injection.replaceAll("'12'", "'16'"))();
     check('reapply restores the padding after a remount', pad(root(), 'Left'), '16px');
     check('rebinding happens once', (() => { window.__codegShellFrameBound = false; new Function(injection)(); new Function(injection)(); return window.__codegShellFrameBound; })(), true);
+
+    // Zero residual insets (container already padded by Compose) clear inline overrides without double padding.
+    new Function(injection.replaceAll("'12'", "'0'").replaceAll("'40'", "'0'"))();
+    check('zero insets clear shell marker', root().hasAttribute('data-codeg-shell-frame'), false);
+    check('zero insets update shell keyboardInset to 0', window.__codegShell.keyboardInset, 0);
+    check('zero insets emit shell keyboard event on change', kbEvents, 2);
+    check('zero insets clear inline padding-bottom', root().style.paddingBottom, '');
     await report({ checks });
   })().catch(error => report({ error: error.stack }));
   </script></body></html>`;

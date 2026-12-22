@@ -128,8 +128,11 @@ class NavFeature : ShellFeature {
         if (isWorkspace(host, Uri.parse(url))) workspaceEntry = url
     }
 
-    private fun isWorkspace(host: ShellHost, uri: Uri): Boolean =
-        sameOrigin(host, uri) && uri.path.orEmpty().trimEnd('/') == "/workspace"
+    private fun isWorkspace(host: ShellHost, uri: Uri): Boolean {
+        if (!sameOrigin(host, uri)) return false
+        val path = uri.path.orEmpty().trimEnd('/')
+        return path == "/workspace" || path == "/mobile" || path.startsWith("/mobile/")
+    }
 
     private fun isWindowRoute(uri: Uri): Boolean {
         val path = uri.path.orEmpty().trimEnd('/')
@@ -332,13 +335,15 @@ class NavFeature : ShellFeature {
             if (url == "about:blank") return false
             if (handled) return true
             handled = true
-            if (host.webView === view && host.currentServerUrl == openerServer && !host.activity.isDestroyed &&
-                !route(host, Uri.parse(url))
-            ) {
-                // Capture the opener before replacing the single main WebView.
-                // A popup opened from a settings subpage must not replace it.
-                view.url?.let { rememberWorkspaceEntry(host, view, it) }
-                host.loadUrl(url)
+            val parsed = Uri.parse(url)
+            if (host.webView === view && host.currentServerUrl == openerServer && !host.activity.isDestroyed) {
+                val staysInWebView = isSignInProvider(parsed) || !route(host, parsed)
+                if (staysInWebView) {
+                    // Capture the opener before replacing the single main WebView.
+                    // A popup opened from a settings subpage must not replace it.
+                    view.url?.let { rememberWorkspaceEntry(host, view, it) }
+                    host.loadUrl(url)
+                }
             }
             popupHandler.removeCallbacks(timeout)
             popupHandler.post { if (popups.remove(popup)) popup.destroy() }

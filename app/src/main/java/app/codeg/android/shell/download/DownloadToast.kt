@@ -8,11 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -38,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.codeg.android.R
+import app.codeg.android.shell.display.ShellShapes
 import kotlinx.coroutines.delay
 
 internal enum class DownloadStatus { Loading, Success, Error }
@@ -65,14 +65,15 @@ internal fun DownloadToast(notice: DownloadNotice, onDismiss: () -> Unit, onOpen
         val colors = MaterialTheme.colorScheme
         val failed = notice.status == DownloadStatus.Error
         val foreground = if (failed) colors.onErrorContainer else colors.onSurface
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        // Top-aligned so it never covers /mobile bottom tabs or the chat composer.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             SwipeToDismissBox(
                 state = swipe,
-                modifier = Modifier.navigationBarsPadding().padding(16.dp).widthIn(max = 560.dp).fillMaxWidth(),
+                modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 560.dp).fillMaxWidth(),
                 backgroundContent = {},
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = ShellShapes.Notice,
                     color = if (failed) colors.errorContainer else colors.surface,
                     contentColor = foreground,
                     border = BorderStroke(1.dp, if (failed) colors.error else colors.outline),

@@ -2,22 +2,26 @@ package app.codeg.android.shell
 
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import app.codeg.android.R
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.codeg.android.R
+import app.codeg.android.shell.display.ShellPrimaryButton
+import app.codeg.android.shell.display.ShellStatusScreen
 import app.codeg.android.shell.display.ShellTheme
 
 /**
@@ -32,16 +36,36 @@ fun ShellApp(host: ShellActivityHost) {
     val generation by host.webViewGeneration.collectAsState()
     val serversReady by features.server.ready.collectAsState()
     val startupFailed by features.server.startupFailed.collectAsState()
+    val darkTheme = isSystemInDarkTheme()
+    val nativeSurfaceVisible = !serversReady || startupFailed || server == null ||
+        managerOpen || features.error.isBlockingSurfaceVisible
+    LaunchedEffect(nativeSurfaceVisible, darkTheme) {
+        features.display.syncNativeSurface(host, nativeSurfaceVisible, darkTheme)
+    }
     ShellTheme {
         when {
-            !serversReady || startupFailed -> Surface(Modifier.fillMaxSize()) {
-                Column(Modifier.padding(24.dp)) {
-                    Text(stringResource(if (startupFailed) R.string.shell_server_startup_error else R.string.shell_server_loading))
-                    if (startupFailed) Button(onClick = { features.server.retryStartup(host) }) {
-                        Text(stringResource(R.string.shell_server_retry))
-                    }
+            !serversReady && !startupFailed -> ShellStatusScreen(
+                leadingContent = {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 3.dp,
+                    )
+                },
+                title = stringResource(R.string.shell_server_loading),
+            )
+            startupFailed -> ShellStatusScreen(
+                icon = Icons.Outlined.ErrorOutline,
+                iconTint = MaterialTheme.colorScheme.error,
+                iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                title = stringResource(R.string.shell_server_title),
+                message = stringResource(R.string.shell_server_startup_error),
+                actions = {
+                    ShellPrimaryButton(
+                        text = stringResource(R.string.shell_server_retry),
+                        onClick = { features.server.retryStartup(host) },
+                    )
                 }
-            }
+            )
             server == null -> features.server.SetupScreen(host)
             else -> {
                 var modifier: Modifier = Modifier.fillMaxSize()

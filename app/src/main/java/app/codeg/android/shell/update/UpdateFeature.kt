@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -31,6 +35,8 @@ import app.codeg.android.core.update.UpdateDownloadException
 import app.codeg.android.core.update.UpdateFailureReason
 import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
+import app.codeg.android.shell.display.ShellDialog
+import app.codeg.android.shell.display.ShellShapes
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -187,39 +193,29 @@ class UpdateFeature : ShellFeature {
     override fun Overlay(host: ShellHost) {
         val available = update
         if (available == null) {
-            if (manualCheckVisible) AlertDialog(
+            if (manualCheckVisible) ShellDialog(
                 onDismissRequest = { manualCheckVisible = false },
-                title = { Text(stringResource(R.string.shell_update_check)) },
-                text = { Text(stringResource(if (checking) R.string.shell_update_checking else checkMessage ?: R.string.shell_update_check_failed)) },
+                title = stringResource(R.string.shell_update_check),
                 confirmButton = { TextButton(onClick = { manualCheckVisible = false }) { Text(stringResource(R.string.shell_update_close)) } },
-            )
+            ) {
+                Text(
+                    stringResource(if (checking) R.string.shell_update_checking else checkMessage ?: R.string.shell_update_check_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (checking) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().clip(ShellShapes.Badge),
+                    )
+                }
+            }
             return
         }
-        AlertDialog(
+        val formattedNotes = formatReleaseNotes(available.notes)
+        ShellDialog(
             onDismissRequest = { if (downloading) cancelDownload() else dismiss(host) },
-            title = { Text(stringResource(R.string.shell_update_available, available.versionName)) },
-            text = {
-                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                    Text(available.notes.ifBlank { stringResource(R.string.shell_update_no_notes) })
-                    if (downloading) {
-                        Text(when (val state = downloadState) {
-                            UpdateDownloadState.Testing -> stringResource(R.string.shell_update_testing_routes)
-                            is UpdateDownloadState.Downloading -> stringResource(R.string.shell_update_downloading_route, state.route)
-                            UpdateDownloadState.Verifying -> stringResource(R.string.shell_update_verifying)
-                        })
-                        val value = progress
-                        if (value == null) LinearProgressIndicator()
-                        else {
-                            LinearProgressIndicator(progress = { value })
-                            Text(stringResource(R.string.shell_update_download_progress,
-                                (value * 100).toInt(), value * available.size / 1048576f, available.size / 1048576f))
-                        }
-                    }
-                    error?.let { Text(stringResource(it)) }
-                }
-            },
+            title = stringResource(R.string.shell_update_available, available.versionName),
             confirmButton = {
-                TextButton(enabled = !downloading, onClick = { download(host) }) {
+                Button(enabled = !downloading, shape = ShellShapes.Button, onClick = { download(host) }) {
                     Text(stringResource(R.string.shell_update_install))
                 }
             },
@@ -228,10 +224,70 @@ class UpdateFeature : ShellFeature {
                     Text(stringResource(if (downloading) R.string.shell_update_cancel_download else R.string.shell_update_later))
                 }
             },
-        )
+        ) {
+            Column(
+                Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    formattedNotes.ifBlank { stringResource(R.string.shell_update_no_notes) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (downloading) {
+                    Text(
+                        when (val state = downloadState) {
+                            UpdateDownloadState.Testing -> stringResource(R.string.shell_update_testing_routes)
+                            is UpdateDownloadState.Downloading -> stringResource(R.string.shell_update_downloading_route, state.route)
+                            UpdateDownloadState.Verifying -> stringResource(R.string.shell_update_verifying)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val value = progress
+                    if (value == null) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(ShellShapes.Badge))
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { value },
+                            modifier = Modifier.fillMaxWidth().clip(ShellShapes.Badge),
+                        )
+                        Text(
+                            stringResource(
+                                R.string.shell_update_download_progress,
+                                (value * 100).toInt(),
+                                value * available.size / 1048576f,
+                                available.size / 1048576f,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                error?.let {
+                    Text(
+                        stringResource(it),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
     }
 
     private companion object {
         const val SIX_HOURS = 6 * 60 * 60 * 1000L
     }
 }
+
+private fun formatReleaseNotes(raw: String): String = raw
+    .lineSequence()
+    .map { line ->
+        line.trimEnd()
+            .replace(Regex("^#{1,6}\\s+"), "")
+            .replace(Regex("^[-*]\\s+"), "• ")
+            .replace("**", "")
+            .replace("`", "")
+    }
+    .joinToString("\n")
+    .trim()

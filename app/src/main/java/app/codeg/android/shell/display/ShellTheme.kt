@@ -7,6 +7,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+internal val LightSurfaceBackground = Color.White
+internal val DarkSurfaceBackground = Color(0xFF0A0A0A)
+
 // shadcn neutral palette: background/foreground, muted, border and primary.
 private val LightColors = lightColorScheme(
     primary = Color(0xFF171717), onPrimary = Color(0xFFFAFAFA),

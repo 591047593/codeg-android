@@ -18,8 +18,9 @@ import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +33,9 @@ import app.codeg.android.BuildConfig
 import app.codeg.android.R
 import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
+import app.codeg.android.shell.display.ShellPrimaryButton
+import app.codeg.android.shell.display.ShellSecondaryButton
+import app.codeg.android.shell.display.ShellStatusScreen
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,10 +47,15 @@ class ErrorFeature : ShellFeature {
     private var status by mutableIntStateOf(0)
     private var progress by mutableIntStateOf(100)
     private var loading by mutableStateOf(false)
+    private var initialLoad by mutableStateOf(true)
     private var webViewVersion by mutableStateOf<String?>(null)
     private var versionWarningDismissed by mutableStateOf(false)
     private var failedUrl: String? = null
     private var failedLoad = false
+
+    /** True while an opaque error or compatibility page covers the WebView. */
+    val isBlockingSurfaceVisible: Boolean
+        get() = reason != null || (!versionWarningDismissed && webViewVersion != null)
     private var retryJob: Job? = null
     private var loadTimeoutJob: Job? = null
     private val retryGate = PageRetryGate()
@@ -61,6 +70,7 @@ class ErrorFeature : ShellFeature {
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {
         clearError(host)
         loading = true
+        initialLoad = true
         progress = 0
         failedLoad = false
         val version = WebView.getCurrentWebViewPackage()?.versionName
@@ -97,6 +107,7 @@ class ErrorFeature : ShellFeature {
             loadTimeoutJob?.cancel()
             retryGate.finish()
             loading = false
+            initialLoad = false
             progress = 100
             if (!failedLoad) clearError(host)
         }
@@ -235,31 +246,35 @@ class ErrorFeature : ShellFeature {
 
     @Composable
     override fun Overlay(host: ShellHost) {
-        Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        Box(Modifier.fillMaxSize()) {
             reason?.let { message ->
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("⚠", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(24.dp))
-                        Text(stringResource(R.string.shell_error_title), style = MaterialTheme.typography.headlineSmall)
-                        Spacer(Modifier.height(12.dp))
-                        Text(if (message == R.string.shell_error_http) stringResource(message, status) else stringResource(message))
-                        Spacer(Modifier.height(12.dp))
-                        Text(host.currentServerUrl.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(28.dp))
-                        Button(onClick = { retry(host) }) { Text(stringResource(R.string.shell_error_retry)) }
-                        TextButton(onClick = { host.openServerManager() }) { Text(stringResource(R.string.shell_error_switch)) }
-                    }
-                }
+                ShellStatusScreen(
+                    icon = Icons.Outlined.CloudOff,
+                    iconTint = MaterialTheme.colorScheme.error,
+                    iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                    title = stringResource(R.string.shell_error_title),
+                    message = if (message == R.string.shell_error_http) stringResource(message, status) else stringResource(message),
+                    badgeText = host.currentServerUrl,
+                    actions = {
+                        ShellPrimaryButton(
+                            text = stringResource(R.string.shell_error_retry),
+                            onClick = { retry(host) },
+                        )
+                        ShellSecondaryButton(
+                            text = stringResource(R.string.shell_error_switch),
+                            onClick = { host.openServerManager() },
+                        )
+                    },
+                )
             }
-            if (loading && reason == null) {
+            if (loading && initialLoad && reason == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
             }
-            AnimatedVisibility(visible = loading, exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            AnimatedVisibility(
+                visible = loading && reason == null,
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+            ) {
                 if (progress == 0 || progress == 100) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
                 } else {
@@ -267,20 +282,23 @@ class ErrorFeature : ShellFeature {
                 }
             }
             if (!versionWarningDismissed) webViewVersion?.let { version ->
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(stringResource(R.string.shell_error_webview_title), style = MaterialTheme.typography.headlineSmall)
-                        Spacer(Modifier.height(16.dp))
-                        Text(stringResource(R.string.shell_error_webview_version, version, 111))
-                        Spacer(Modifier.height(24.dp))
-                        Button(onClick = { openWebViewStore(host) }) { Text(stringResource(R.string.shell_error_webview_store)) }
-                        TextButton(onClick = { versionWarningDismissed = true }) { Text(stringResource(R.string.shell_error_webview_continue)) }
-                    }
-                }
+                ShellStatusScreen(
+                    icon = Icons.Outlined.SystemUpdate,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    iconContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    title = stringResource(R.string.shell_error_webview_title),
+                    message = stringResource(R.string.shell_error_webview_version, version, 111),
+                    actions = {
+                        ShellPrimaryButton(
+                            text = stringResource(R.string.shell_error_webview_store),
+                            onClick = { openWebViewStore(host) },
+                        )
+                        ShellSecondaryButton(
+                            text = stringResource(R.string.shell_error_webview_continue),
+                            onClick = { versionWarningDismissed = true },
+                        )
+                    },
+                )
             }
         }
     }
