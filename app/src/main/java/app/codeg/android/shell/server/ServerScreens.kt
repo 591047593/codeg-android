@@ -1,6 +1,7 @@
 package app.codeg.android.shell.server
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -149,6 +150,12 @@ internal fun ServerManager(feature: ServerFeature, host: ShellHost, onClose: () 
     }
 
     if (adding || editing != null) {
+        BackHandler(enabled = true) {
+            if (!busy) {
+                adding = false
+                editing = null
+            }
+        }
         ServerEditor(feature, host, editing, onDone = { adding = false; editing = null }, onCancel = { adding = false; editing = null })
         return
     }
@@ -365,6 +372,14 @@ internal fun ServerEditor(feature: ServerFeature, host: ShellHost, profile: Serv
             baseUrl = origin,
             lanUrl = normalizedLan,
         )
+        // Skip redundant network probe when editing only the display name.
+        val unchangedAddresses = profile != null &&
+            serverOrigin(profile.baseUrl) == origin &&
+            profile.lanUrl?.let(::serverOrigin)?.takeIf { it != origin } == normalizedLan
+        if (unchangedAddresses) {
+            persist(value)
+            return
+        }
         busy = true
         scope.launch {
             val primaryReport = probeServerDetailed(origin)

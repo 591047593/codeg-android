@@ -141,10 +141,11 @@ class UpdateFeature : ShellFeature {
 
     private fun download(host: ShellHost) {
         if (downloading) return
-        if (file != null) {
+        if (file?.isFile == true) {
             install(host)
             return
         }
+        file = null
         val available = update ?: return
         downloading = true
         downloadState = UpdateDownloadState.Testing

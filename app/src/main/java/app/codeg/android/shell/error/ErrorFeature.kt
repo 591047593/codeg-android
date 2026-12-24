@@ -220,7 +220,9 @@ class ErrorFeature : ShellFeature {
         retryJob?.cancel()
         retryJob = null
         networkCallback?.let {
-            host.activity.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            runCatching {
+                host.activity.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            }
         }
         networkCallback = null
     }

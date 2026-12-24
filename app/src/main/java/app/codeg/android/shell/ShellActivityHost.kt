@@ -80,7 +80,12 @@ class ShellActivityHost(
 
     override fun reload() {
         val view = webView ?: return
-        if (view.url.isNullOrEmpty()) currentServerUrl?.let { view.loadUrl(it) } else view.reload()
+        val currentUrl = view.url
+        if (currentUrl.isNullOrEmpty() || currentUrl.startsWith("chrome-error://")) {
+            currentServerUrl?.let { view.loadUrl(it) }
+        } else {
+            view.reload()
+        }
     }
 
     override fun recreateWebView() {

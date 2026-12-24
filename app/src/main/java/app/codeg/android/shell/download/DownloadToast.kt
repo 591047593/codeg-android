@@ -57,8 +57,11 @@ internal class DownloadNotice(
 internal fun DownloadToast(notice: DownloadNotice, onDismiss: () -> Unit, onOpen: () -> Unit) {
     key(notice) {
         LaunchedEffect(notice) {
-            delay(4_000)
-            onDismiss()
+            // Keep the loading toast visible until completion or user swipe; auto-dismiss only terminal notices.
+            if (notice.status != DownloadStatus.Loading) {
+                delay(4_000)
+                onDismiss()
+            }
         }
         val swipe = rememberSwipeToDismissBoxState()
         LaunchedEffect(swipe.currentValue) {

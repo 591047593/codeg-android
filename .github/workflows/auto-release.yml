@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - 'docs/**'
-      - '.taskmaster/**'
       - '**/*.md'
   workflow_dispatch:
 

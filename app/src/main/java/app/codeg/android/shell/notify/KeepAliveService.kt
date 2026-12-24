@@ -22,23 +22,35 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        // Never resurrect an orphan foreground service after process death without a live Activity/WebView.
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent.action == ACTION_STOP) {
             getSharedPreferences(NotifyFeature.PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(NotifyFeature.KEY_KEEP_ALIVE, false)
                 .apply()
+            running = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        val label = intent?.getStringExtra(EXTRA_SERVER_LABEL).orEmpty()
+        val label = intent.getStringExtra(EXTRA_SERVER_LABEL).orEmpty()
         ensureChannel()
         startForeground(
             NOTIFICATION_ID,
-            buildNotification(label),
+            buildNotification(this, label),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
-        return START_STICKY
+        running = true
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        super.onDestroy()
     }
 
     private fun ensureChannel() {
@@ -58,49 +70,51 @@ class KeepAliveService : Service() {
         )
     }
 
-    private fun buildNotification(serverLabel: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
-            .setAction(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val openPending = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stopIntent = Intent(this, KeepAliveService::class.java).setAction(ACTION_STOP)
-        val stopPending = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val title = if (serverLabel.isNotBlank()) {
-            getString(R.string.shell_notify_keepalive_title_server, serverLabel)
-        } else {
-            getString(R.string.shell_notify_keepalive_title)
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_codeg)
-            .setContentTitle(title)
-            .setContentText(getString(R.string.shell_notify_keepalive_body))
-            .setContentIntent(openPending)
-            .setOngoing(true)
-            .setSilent(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(0, getString(R.string.shell_notify_keepalive_stop), stopPending)
-            .build()
-    }
-
     companion object {
         const val CHANNEL_ID = "codeg_keep_alive"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "app.codeg.android.action.KEEP_ALIVE_START"
         const val ACTION_STOP = "app.codeg.android.action.KEEP_ALIVE_STOP"
         const val EXTRA_SERVER_LABEL = "app.codeg.android.extra.KEEP_ALIVE_SERVER_LABEL"
+        @Volatile var running: Boolean = false
+            private set
+
+        private fun buildNotification(context: Context, serverLabel: String): Notification {
+            val openIntent = Intent(context, MainActivity::class.java)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val openPending = PendingIntent.getActivity(
+                context,
+                0,
+                openIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val stopIntent = Intent(context, KeepAliveService::class.java).setAction(ACTION_STOP)
+            val stopPending = PendingIntent.getService(
+                context,
+                1,
+                stopIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val title = if (serverLabel.isNotBlank()) {
+                context.getString(R.string.shell_notify_keepalive_title_server, serverLabel)
+            } else {
+                context.getString(R.string.shell_notify_keepalive_title)
+            }
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_codeg)
+                .setContentTitle(title)
+                .setContentText(context.getString(R.string.shell_notify_keepalive_body))
+                .setContentIntent(openPending)
+                .setOngoing(true)
+                .setSilent(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(0, context.getString(R.string.shell_notify_keepalive_stop), stopPending)
+                .build()
+        }
 
         fun start(context: Context, serverLabel: String) {
             val intent = Intent(context, KeepAliveService::class.java)
@@ -109,7 +123,17 @@ class KeepAliveService : Service() {
             runCatching { context.startForegroundService(intent) }
         }
 
+        /** Update notification text in-place while running in background without calling startForegroundService. */
+        fun updateLabelIfRunning(context: Context, serverLabel: String) {
+            if (!running) return
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIFICATION_ID, buildNotification(context, serverLabel))
+            }
+        }
+
         fun stop(context: Context) {
+            running = false
             runCatching { context.stopService(Intent(context, KeepAliveService::class.java)) }
         }
     }

@@ -116,6 +116,8 @@ class NotifyFeature : ShellFeature {
         }
         if (host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             KeepAliveService.start(host.activity, serverLabel)
+        } else {
+            KeepAliveService.updateLabelIfRunning(host.activity, serverLabel)
         }
     }
 

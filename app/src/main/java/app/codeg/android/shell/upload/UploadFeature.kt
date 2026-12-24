@@ -48,6 +48,8 @@ import app.codeg.android.shell.ShellFeature
 import app.codeg.android.shell.ShellHost
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Owns one WebView upload callback, including every cancellation path. */
 class UploadFeature : ShellFeature {
@@ -67,6 +69,10 @@ class UploadFeature : ShellFeature {
 
     override fun onCreate(host: ShellHost) {
         val activity = host.activity
+        val cameraDir = File(activity.cacheDir, "camera")
+        host.scope.launch(Dispatchers.IO) {
+            cleanupStaleCameraFiles(cameraDir, System.currentTimeMillis())
+        }
         photo = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
             externalPending = false
             complete(it?.let { uri -> arrayOf(uri) })
@@ -296,3 +302,14 @@ class UploadFeature : ShellFeature {
  * exported to the public SDK, so it cannot be referenced by name.
  */
 private const val MODE_OPEN_FOLDER = 2
+
+private const val CAMERA_CACHE_TTL_MS = 60 * 60 * 1000L
+
+/** Remove abandoned camera upload temp files older than [CAMERA_CACHE_TTL_MS]. */
+internal fun cleanupStaleCameraFiles(directory: File, nowMillis: Long) {
+    val files = directory.listFiles() ?: return
+    for (entry in files) {
+        if (!entry.isFile || !entry.name.startsWith("upload-")) continue
+        if (nowMillis - entry.lastModified() >= CAMERA_CACHE_TTL_MS) entry.delete()
+    }
+}

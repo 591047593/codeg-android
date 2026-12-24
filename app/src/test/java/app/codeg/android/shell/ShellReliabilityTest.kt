@@ -11,6 +11,7 @@ import app.codeg.android.shell.server.classifyServerProbe
 import app.codeg.android.shell.server.formatLatencyMs
 import app.codeg.android.shell.server.pickOptimalRoute
 import app.codeg.android.shell.update.cleanupStaleUpdateFiles
+import app.codeg.android.shell.upload.cleanupStaleCameraFiles
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.*
@@ -152,6 +153,31 @@ class ShellReliabilityTest {
             assertFalse(current.exists())
             assertFalse(partial.exists())
             assertTrue(newer.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun staleCameraCleanupRemovesOldUploadTempsOnly() {
+        val dir = Files.createTempDirectory("codeg-camera-cleanup-").toFile()
+        try {
+            val now = 10_000_000L
+            val stale = File(dir, "upload-old.jpg").apply {
+                writeText("old")
+                setLastModified(now - 2 * 60 * 60 * 1000L)
+            }
+            val fresh = File(dir, "upload-new.jpg").apply {
+                writeText("new")
+                setLastModified(now - 5 * 60 * 1000L)
+            }
+            val other = File(dir, "keep.jpg").apply {
+                writeText("keep")
+                setLastModified(now - 3 * 60 * 60 * 1000L)
+            }
+            cleanupStaleCameraFiles(dir, now)
+            assertFalse(stale.exists())
+            assertTrue(fresh.exists())
+            assertTrue(other.exists())
         } finally {
             dir.deleteRecursively()
         }

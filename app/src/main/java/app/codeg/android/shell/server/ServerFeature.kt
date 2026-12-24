@@ -39,6 +39,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -208,16 +209,38 @@ class ServerFeature : ShellFeature {
         if (!canReachLanTransport()) {
             return OptimalRouteSelection(primaryOrigin, ActiveRouteKind.PRIMARY)
         }
+        // Fast-path race: if LAN answers quickly (<= 150ms) don't wait out a slow proxy;
+        // if proxy answers first, give LAN only a brief 350ms grace window so external Wi-Fi
+        // doesn't stall cold start for the full 2.5s LAN timeout.
         return coroutineScope {
             val lanDeferred = async { probeServerLatency(lanOrigin, lanFastProbeClient) }
             val primaryDeferred = async { probeServerLatency(primaryOrigin, serverLatencyClient) }
-            pickOptimalRoute(
-                primaryOrigin = primaryOrigin,
-                primaryStatus = primaryDeferred.await(),
-                lanOrigin = lanOrigin,
-                lanStatus = lanDeferred.await(),
-                currentOrigin = currentOrigin,
-            )
+            try {
+                val earlyLan = withTimeoutOrNull(LAN_FAST_WIN_WINDOW_MS) { lanDeferred.await() }
+                if (earlyLan != null && earlyLan.isReachable()) {
+                    primaryDeferred.cancel()
+                    return@coroutineScope OptimalRouteSelection(lanOrigin, ActiveRouteKind.LAN, earlyLan.latencyMs)
+                }
+                val primaryStatus = primaryDeferred.await()
+                val lanStatus = if (earlyLan != null) {
+                    earlyLan
+                } else if (primaryStatus.isReachable()) {
+                    withTimeoutOrNull(LAN_GRACE_AFTER_PROXY_MS) { lanDeferred.await() }
+                } else {
+                    lanDeferred.await()
+                }
+                lanDeferred.cancel()
+                pickOptimalRoute(
+                    primaryOrigin = primaryOrigin,
+                    primaryStatus = primaryStatus,
+                    lanOrigin = lanOrigin,
+                    lanStatus = lanStatus,
+                    currentOrigin = currentOrigin,
+                )
+            } finally {
+                lanDeferred.cancel()
+                primaryDeferred.cancel()
+            }
         }
     }
 
@@ -240,15 +263,20 @@ class ServerFeature : ShellFeature {
                 val vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 val cell = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
                 val key = "${network.networkHandle}:$wifi:$eth:$vpn:$cell"
-                val previous = lastNetworkKey
-                lastNetworkKey = key
-                if (previous != null && previous != key) {
-                    scheduleRouteRecheck(host, delayMs = 1200L, showToast = true)
+                host.activity.runOnUiThread {
+                    if (host.activity.isDestroyed) return@runOnUiThread
+                    val previous = lastNetworkKey
+                    lastNetworkKey = key
+                    if (previous != null && previous != key) {
+                        scheduleRouteRecheck(host, delayMs = 1200L, showToast = true)
+                    }
                 }
             }
 
             override fun onLost(network: Network) {
-                lastNetworkKey = "lost"
+                host.activity.runOnUiThread {
+                    if (!host.activity.isDestroyed) lastNetworkKey = "lost"
+                }
             }
         }
         runCatching {
@@ -571,5 +599,7 @@ class ServerFeature : ShellFeature {
     private companion object {
         const val ACTION = "app.codeg.android.action.MANAGE_SERVERS"
         const val NATIVE_PREFIX = "/__codeg_native/v1/"
+        const val LAN_FAST_WIN_WINDOW_MS = 180L
+        const val LAN_GRACE_AFTER_PROXY_MS = 350L
     }
 }

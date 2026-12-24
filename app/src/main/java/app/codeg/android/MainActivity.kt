@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.codeg.android.shell.ShellActivityHost
 import app.codeg.android.shell.ShellApp
+import app.codeg.android.shell.notify.KeepAliveService
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -50,5 +51,10 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         host.onPause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) KeepAliveService.stop(this)
+        super.onDestroy()
     }
 }
