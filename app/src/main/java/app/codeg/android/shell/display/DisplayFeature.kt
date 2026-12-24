@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import app.codeg.android.R
@@ -128,14 +126,6 @@ class DisplayFeature : ShellFeature {
         val safeBottom = with(density) { safe.getBottom(density).toDp() }
         val imeBottom = with(density) { ime.getBottom(density).toDp() }
         val bottom = if (imeBottom > safeBottom) imeBottom else safeBottom
-        val extraImeDp = (imeBottom - safeBottom).coerceAtLeast(0.dp).value
-        LaunchedEffect(extraImeDp) {
-            host.webView?.let { view ->
-                if (host.webView === view && sameOrigin(view.url, host.currentServerUrl)) {
-                    view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
-                }
-            }
-        }
         return Modifier.padding(start = horizontal, top = top, end = horizontal, bottom = bottom)
     }
 
@@ -155,7 +145,6 @@ class DisplayFeature : ShellFeature {
         if (!nativeSurfaceActive) applyBackground(host, initialColor(host), webView)
         else webView.setBackgroundColor(initialColor(host))
         webView.addJavascriptInterface(DisplayBridge(host, webView), "CodegShellDisplay")
-        webView.addJavascriptInterface(MobileFrameBridge(host, webView), "CodegShellFrame")
         webView.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val height = bottom - top
             val oldHeight = oldBottom - oldTop
@@ -176,7 +165,7 @@ class DisplayFeature : ShellFeature {
         documentToken = null
         val serverUrl = host.currentServerUrl ?: return
         if (host.webView === view && sameOrigin(url, serverUrl)) {
-            view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
+            view.evaluateJavascript(mobileFrameScript(), null)
         }
     }
 
@@ -193,20 +182,7 @@ class DisplayFeature : ShellFeature {
         view.evaluateJavascript(themeObserver(JSONObject.quote(token)), null)
         view.evaluateJavascript(imeFocusObserver, null)
         view.evaluateJavascript(touchActionsScript(), null)
-        view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
-    }
-
-    /** A viewport or zoom change the WebView handles itself (it reflows first); this
-     *  hands the page the insets again, once that layout exists. */
-    private inner class MobileFrameBridge(private val host: ShellHost, private val view: WebView) {
-        @JavascriptInterface
-        fun apply() {
-            view.post {
-                if (host.webView === view && sameOrigin(view.url, host.currentServerUrl)) {
-                    view.evaluateJavascript(mobileFrameScript(0f, 0f), null)
-                }
-            }
-        }
+        view.evaluateJavascript(mobileFrameScript(), null)
     }
 
     private inner class DisplayBridge(private val host: ShellHost, private val view: WebView) {

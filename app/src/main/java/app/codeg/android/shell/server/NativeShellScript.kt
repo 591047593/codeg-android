@@ -3,16 +3,19 @@ package app.codeg.android.shell.server
 import org.json.JSONObject
 
 /**
- * Exposes the Codeg v0.57 `/mobile` native shell contract on the selected
+ * Exposes the Codeg v0.57–v0.59 `/mobile` native shell contract on the selected
  * server's top-level document:
  * - Marks `window.__CODEG_MOBILE__ = true` so `/mobile` renders the native
- *   "Switch computer" action in Settings and enables feature negotiation.
+ *   "Switch computer" action, keeps the conversation snapshot cache, and
+ *   enables feature negotiation.
  * - Intercepts same-origin `fetch('/__codeg_native/v1/...')` calls and routes
  *   them to `CodegShellNative` using an unguessable per-document token.
  *
- * Only capabilities listed in `/info` (`switcher`, `haptics`, `open-external`)
- * are advertised, leaving downloads, theme syncing, and notifications to the
- * shell's dedicated features without conflict.
+ * Advertised capabilities: `switcher`, `haptics`, `open-external`, `reconnect`.
+ * When `/switcher?reason=revoked` is posted (triggered by `RefusalDialog` after
+ * a 401 on a direct/reverse-proxy server), the shell clears the expired web
+ * token and routes to `/login` so the user can sign in again instead of looping
+ * back to the server list.
  */
 internal fun nativeShellScript(origin: String, token: String): String {
     val originJson = JSONObject.quote(origin)
@@ -42,7 +45,7 @@ internal fun nativeShellScript(origin: String, token: String): String {
             }
             return '';
           };
-          const handleNative = (endpoint, method, input, init) => {
+          const handleNative = (endpoint, searchParams, method, input, init) => {
             const bridge = window.CodegShellNative;
             if (!bridge) return null;
             if (endpoint === 'info' && method === 'GET') {
@@ -59,8 +62,28 @@ internal fun nativeShellScript(origin: String, token: String): String {
             }
             if (endpoint === 'switcher' && method === 'POST') {
               try {
+                if (searchParams && searchParams.get('reason') === 'revoked') {
+                  try {
+                    localStorage.removeItem('codeg_token');
+                    localStorage.removeItem('codeg_proxy_auth');
+                  } catch (_) {}
+                  if (typeof bridge.relogin === 'function') {
+                    bridge.relogin(secret);
+                  } else {
+                    location.assign(new URL('/login', expectedOrigin).href);
+                  }
+                  return Promise.resolve(jsonResponse(204, null));
+                }
                 const ok = bridge.openSwitcher(secret);
                 return Promise.resolve(ok ? jsonResponse(204, null) : jsonResponse(403, { error: 'denied' }));
+              } catch (_) {
+                return Promise.resolve(jsonResponse(500, { error: 'failed' }));
+              }
+            }
+            if (endpoint === 'reconnect' && method === 'POST') {
+              try {
+                if (typeof bridge.reconnect === 'function') bridge.reconnect(secret);
+                return Promise.resolve(jsonResponse(204, null));
               } catch (_) {
                 return Promise.resolve(jsonResponse(500, { error: 'failed' }));
               }
@@ -114,7 +137,7 @@ internal fun nativeShellScript(origin: String, token: String): String {
               return nativeFetch(input, init);
             }
             const handled = typeof window.__codegNativeHandle === 'function'
-              ? window.__codegNativeHandle(url.pathname.slice(PREFIX.length), method, input, init)
+              ? window.__codegNativeHandle(url.pathname.slice(PREFIX.length), url.searchParams, method, input, init)
               : null;
             return handled || nativeFetch(input, init);
           };

@@ -92,6 +92,7 @@ class ServerFeature : ShellFeature {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkKey: String? = null
     private var lastErrorFailoverAt: Long = 0L
+    private var lastReconnectRequestAt: Long = 0L
 
     override fun onCreate(host: ShellHost) {
         hostRef = host
@@ -326,6 +327,24 @@ class ServerFeature : ShellFeature {
         scheduleRouteRecheck(host, delayMs = 300L, showToast = true)
     }
 
+    private fun triggerRouteRecheckForReconnect(host: ShellHost) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastReconnectRequestAt < 2_000L) return
+        lastReconnectRequestAt = now
+        scheduleRouteRecheck(host, delayMs = 0L, showToast = true)
+    }
+
+    private fun redirectToLogin(host: ShellHost, view: WebView, expectedOrigin: String) {
+        val loginUrl = "$expectedOrigin/login"
+        view.evaluateJavascript(
+            "(function(){try{localStorage.removeItem('codeg_token');localStorage.removeItem('codeg_proxy_auth');}catch(_){}})()",
+        ) {
+            if (!host.activity.isDestroyed && host.webView === view && current.value == expectedOrigin) {
+                view.loadUrl(loginUrl)
+            }
+        }
+    }
+
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {
         nativeSnapshot = NativeSnapshot()
         webView.addJavascriptInterface(NativeShellBridge(host, webView), "CodegShellNative")
@@ -375,12 +394,25 @@ class ServerFeature : ShellFeature {
             return jsonWebResponse(200, payload)
         }
         if (endpoint == "switcher" && method == "POST") {
+            val revoked = request.url.getQueryParameter("reason") == "revoked"
             host.activity.runOnUiThread {
                 val active = host.webView
                 if (!host.activity.isDestroyed && active === view &&
                     current.value == expectedOrigin && serverOrigin(active.url.orEmpty()) == expectedOrigin
                 ) {
-                    host.openServerManager()
+                    if (revoked) redirectToLogin(host, active, expectedOrigin)
+                    else host.openServerManager()
+                }
+            }
+            return emptyWebResponse(204)
+        }
+        if (endpoint == "reconnect" && method == "POST") {
+            host.activity.runOnUiThread {
+                val active = host.webView
+                if (!host.activity.isDestroyed && active === view &&
+                    current.value == expectedOrigin && serverOrigin(active.url.orEmpty()) == expectedOrigin
+                ) {
+                    triggerRouteRecheckForReconnect(host)
                 }
             }
             return emptyWebResponse(204)
@@ -421,7 +453,7 @@ class ServerFeature : ShellFeature {
                 put("name", summary.name)
             })
             put("route", "direct")
-            put("features", JSONArray(listOf("switcher", "haptics", "open-external")))
+            put("features", JSONArray(listOf("switcher", "haptics", "open-external", "reconnect")))
         }.toString()
     }
 
@@ -479,6 +511,22 @@ class ServerFeature : ShellFeature {
             val snap = authorized(token) ?: return false
             return view.post {
                 if (isActiveOnUi(snap)) host.openServerManager()
+            }
+        }
+
+        @JavascriptInterface
+        fun relogin(token: String): Boolean {
+            val snap = authorized(token) ?: return false
+            return view.post {
+                if (isActiveOnUi(snap)) redirectToLogin(host, view, snap.origin!!)
+            }
+        }
+
+        @JavascriptInterface
+        fun reconnect(token: String): Boolean {
+            val snap = authorized(token) ?: return false
+            return view.post {
+                if (isActiveOnUi(snap)) triggerRouteRecheckForReconnect(host)
             }
         }
 

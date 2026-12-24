@@ -171,22 +171,47 @@ class NavFeature : ShellFeature {
         backPending = true
         val server = host.currentServerUrl
         val page = view.url
-        view.evaluateJavascript(dismissLayerScript) { hadLayer ->
+        view.evaluateJavascript(dismissLayerScript) { rawOutcome ->
             if (host.webView !== view || host.currentServerUrl != server || view.url != page || host.activity.isDestroyed) {
                 backPending = false
-            } else if (hadLayer == "true") {
-                exitArmedAt = null
-                view.postDelayed({
-                    if (host.webView === view && !host.activity.isDestroyed) {
-                        // Confirm dismissal, but never leave a page whose layer refused Escape.
-                        view.evaluateJavascript(layerStillOpenScript) { backPending = false }
-                    } else {
-                        backPending = false
-                    }
-                }, 100L)
-            } else {
-                backPending = false
-                exitOrBack(host, view)
+                return@evaluateJavascript
+            }
+            when (rawOutcome) {
+                "\"escape\"" -> {
+                    exitArmedAt = null
+                    view.postDelayed({
+                        if (host.webView === view && !host.activity.isDestroyed) {
+                            // Confirm dismissal, but never leave a page whose layer refused Escape.
+                            view.evaluateJavascript(layerStillOpenScript) { backPending = false }
+                        } else {
+                            backPending = false
+                        }
+                    }, 100L)
+                }
+                "\"mobile-layer\"" -> {
+                    exitArmedAt = null
+                    view.postDelayed({
+                        if (host.webView === view && !host.activity.isDestroyed) {
+                            // History-backed layers (ImagePreviewDialog / Drawer) close via popstate;
+                            // fall back to Escape only if a plain dialog happened to sit above a leftover entry.
+                            view.evaluateJavascript(escapeDialogFallbackScript) { backPending = false }
+                        } else {
+                            backPending = false
+                        }
+                    }, 100L)
+                }
+                "\"mobile-view\"" -> {
+                    exitArmedAt = null
+                    backPending = false
+                }
+                "\"mobile-root\"" -> {
+                    backPending = false
+                    promptExit(host)
+                }
+                else -> {
+                    backPending = false
+                    exitOrBack(host, view)
+                }
             }
         }
         return true
@@ -198,6 +223,10 @@ class NavFeature : ShellFeature {
             view.goBack()
             return
         }
+        promptExit(host)
+    }
+
+    private fun promptExit(host: ShellHost) {
         val now = SystemClock.elapsedRealtime()
         val armed = exitArmedAt
         if (armed != null && now - armed <= 2_000L) {

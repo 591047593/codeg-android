@@ -63,14 +63,21 @@ test('native shell exposes __CODEG_MOBILE__ and handles info, switcher, haptic, 
         app: { version: '1.1.205', platform: 'android' },
         host: { id: 'srv-1', name: 'Office Mac' },
         route: 'direct',
-        features: ['switcher', 'haptics', 'open-external'],
+        features: ['switcher', 'haptics', 'open-external', 'reconnect'],
       });
     },
     openSwitcher: (token) => { calls.push(['switcher', token]); return true; },
+    relogin: (token) => { calls.push(['relogin', token]); return true; },
+    reconnect: (token) => { calls.push(['reconnect', token]); return true; },
     haptic: (token, kind) => { calls.push(['haptic', token, kind]); return true; },
     openExternal: (token, url) => { calls.push(['openExternal', token, url]); return true; },
   };
   const { sandbox, win, passthrough } = createPage({ bridge });
+  const storage = new Map([['codeg_token', 'stale-token'], ['codeg_proxy_auth', '1']]);
+  win.localStorage = {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    removeItem: (k) => storage.delete(k),
+  };
   vm.runInContext(buildScript('https://codeg.test', 'secret-1'), sandbox);
 
   assert.equal(win.__CODEG_MOBILE__, true);
@@ -80,10 +87,18 @@ test('native shell exposes __CODEG_MOBILE__ and handles info, switcher, haptic, 
   assert.equal(infoRes.status, 200);
   const info = await infoRes.json();
   assert.equal(info.host.name, 'Office Mac');
-  assert.deepEqual(info.features, ['switcher', 'haptics', 'open-external']);
+  assert.deepEqual(info.features, ['switcher', 'haptics', 'open-external', 'reconnect']);
 
   const switchRes = await win.fetch('/__codeg_native/v1/switcher', { method: 'POST' });
   assert.equal(switchRes.status, 204);
+
+  const revokedRes = await win.fetch('/__codeg_native/v1/switcher?reason=revoked', { method: 'POST' });
+  assert.equal(revokedRes.status, 204);
+  assert.equal(storage.has('codeg_token'), false);
+  assert.equal(storage.has('codeg_proxy_auth'), false);
+
+  const reconnectRes = await win.fetch('/__codeg_native/v1/reconnect', { method: 'POST' });
+  assert.equal(reconnectRes.status, 204);
 
   const hapticRes = await win.fetch('/__codeg_native/v1/haptic', {
     method: 'POST',
@@ -115,6 +130,8 @@ test('native shell exposes __CODEG_MOBILE__ and handles info, switcher, haptic, 
   assert.deepEqual(calls, [
     ['info', 'secret-1'],
     ['switcher', 'secret-1'],
+    ['relogin', 'secret-1'],
+    ['reconnect', 'secret-1'],
     ['haptic', 'secret-1', 'success'],
     ['openExternal', 'secret-1', 'https://example.com/docs'],
     ['switcher', 'secret-2'],
