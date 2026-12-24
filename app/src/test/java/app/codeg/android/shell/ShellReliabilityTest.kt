@@ -161,7 +161,7 @@ class ShellReliabilityTest {
     @Test fun staleCameraCleanupRemovesOldUploadTempsOnly() {
         val dir = Files.createTempDirectory("codeg-camera-cleanup-").toFile()
         try {
-            val now = 10_000_000L
+            val now = 1_700_000_000_000L
             val stale = File(dir, "upload-old.jpg").apply {
                 writeText("old")
                 setLastModified(now - 2 * 60 * 60 * 1000L)
