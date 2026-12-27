@@ -54,6 +54,14 @@ function browserFixture(injection) {
   <button id="disabled" class="disabled:opacity-0 group-hover/row:opacity-100">disabled</button>
   <kbd id="shortcut" class="opacity-0 group-hover:opacity-100">Ctrl K</kbd>
   <span id="decorative" aria-hidden="true" class="opacity-0 group-hover:opacity-100"></span>
+  <div data-slot="settings-slot">
+    <button id="settings" aria-controls="panel" aria-haspopup="dialog">Agent</button>
+  </div>
+  <div id="panel" data-slot="popover-content" data-state="open">
+    <div id="rail" role="group" aria-label="Agents"></div>
+    <button id="model" data-roving>Model</button>
+  </div>
+  <button id="unrelated" data-roving>Other</button>
   <script>
   const injection = ${encoded};
   const checks = [];
@@ -88,6 +96,41 @@ function browserFixture(injection) {
     check('style targets the marker', style().textContent.includes('[data-codeg-shell-touch] [class~="opacity-0"][class*="group-hover"]'), true);
     check('style excludes keyboard and aria-hidden chrome', style().textContent.includes(':not(kbd):not([aria-hidden="true"])'), true);
 
+    const open = async path => {
+      history.replaceState(null, '', path);
+      document.getElementById('settings').click();
+      await new Promise(requestAnimationFrame);
+    };
+    const reload = () => document.querySelector('[data-codeg-reload-agents]');
+    const rail = document.getElementById('rail');
+    await open('/mobile?v=conv&id=1');
+    check('existing session unchanged', !!reload(), false);
+    await open('/workspace?v=new');
+    check('desktop page unchanged', !!reload(), false);
+    rail.dataset.slot = 'settings-no-agents';
+    await open('/mobile?v=new&chat=1');
+    check('no enabled agents state unchanged', !!reload(), false);
+    delete rail.dataset.slot;
+    await open('/mobile?v=new&chat=1');
+    await open('/mobile?v=new&folderId=1');
+    check('single reload action for empty rail', document.querySelectorAll('[data-codeg-reload-agents]').length, 1);
+    check('localized reload label', reload().textContent, 'Reload agents');
+    let refreshes = 0;
+    window.addEventListener('focus', event => { if (!event.isTrusted) refreshes++; });
+    reload().click();
+    reload().click();
+    check('double tap requests one registry refresh', refreshes, 1);
+    const agent = document.createElement('button');
+    agent.dataset.slot = 'settings-agent';
+    rail.appendChild(agent);
+    check('reload hidden after agent recovery', getComputedStyle(reload()).display, 'none');
+    check('touch agent height', getComputedStyle(agent).minHeight, '40px');
+    check('touch model height', computed('model', 'minHeight'), '40px');
+    check('unrelated control unchanged', computed('unrelated', 'minHeight') === '40px', false);
+    reload().remove();
+    await open('/mobile?v=new&folderId=1');
+    check('healthy picker unchanged', !!reload(), false);
+
     const frame = document.createElement('iframe');
     const loaded = new Promise(resolve => { frame.onload = resolve; });
     frame.src = '/frame';
@@ -119,7 +162,7 @@ before(async () => {
   const source = await fs.readFile(scriptPath, 'utf8');
   const raw = source.match(/=\s*"""([\s\S]*?)"""\.trimIndent\(\)/);
   assert.ok(raw, 'Expected the actual touchActionsScript Kotlin raw string.');
-  const injection = raw[1];
+  const injection = raw[1].replace('$quotedRetryAgents', JSON.stringify('Reload agents'));
 
   let fixtureResult;
   server = http.createServer(async (req, res) => {
@@ -197,6 +240,19 @@ test('touch devices reveal hover-only message and card actions', () => {
     'style targets the marker', 'style excludes keyboard and aria-hidden chrome',
   ];
   for (const name of names) {
+    const check = results.find(result => result.name === name);
+    assert.ok(check, 'Missing check: ' + name);
+    assert.deepEqual(check.actual, check.expected, name);
+  }
+});
+
+test('mobile drafts can refresh an empty agent rail without reloading the page', () => {
+  for (const name of [
+    'existing session unchanged', 'desktop page unchanged', 'no enabled agents state unchanged',
+    'single reload action for empty rail', 'localized reload label', 'double tap requests one registry refresh',
+    'reload hidden after agent recovery', 'touch agent height', 'touch model height',
+    'unrelated control unchanged', 'healthy picker unchanged',
+  ]) {
     const check = results.find(result => result.name === name);
     assert.ok(check, 'Missing check: ' + name);
     assert.deepEqual(check.actual, check.expected, name);

@@ -181,7 +181,8 @@ class DisplayFeature : ShellFeature {
         view.evaluateJavascript(mobileTurnStatsScript(JSONObject.quote(serverUrl)), null)
         view.evaluateJavascript(themeObserver(JSONObject.quote(token)), null)
         view.evaluateJavascript(imeFocusObserver, null)
-        view.evaluateJavascript(touchActionsScript(), null)
+        val retryAgents = host.activity.getString(R.string.shell_reload_agents)
+        view.evaluateJavascript(touchActionsScript(JSONObject.quote(retryAgents)), null)
         view.evaluateJavascript(mobileFrameScript(), null)
     }
 

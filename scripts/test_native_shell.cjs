@@ -29,6 +29,7 @@ function createPage({
   url = 'https://codeg.test/mobile',
   topFrame = true,
   bridge = null,
+  fetch,
 } = {}) {
   const passthrough = [];
   const fallbackFetch = async (input, init) => {
@@ -45,7 +46,12 @@ function createPage({
     Response,
     Request,
     Headers,
-    fetch: fallbackFetch,
+    fetch: fetch ?? fallbackFetch,
+    setTimeout,
+    WebSocket: class {
+      constructor(url) { this.url = url; }
+      send(data) { this.sent = data; }
+    },
     CodegShellNative: bridge,
   };
   win.window = win;
@@ -140,12 +146,100 @@ test('native shell exposes __CODEG_MOBILE__ and handles info, switcher, haptic, 
 
 test('native shell isolates foreign origins and child frames', async () => {
   const foreign = createPage({ url: 'https://evil.test/mobile' });
+  const foreignSend = foreign.win.WebSocket.prototype.send;
   vm.runInContext(buildScript('https://codeg.test', 'secret'), foreign.sandbox);
+  assert.equal(foreign.win.WebSocket.prototype.send, foreignSend);
   assert.equal(foreign.win.__CODEG_MOBILE__, undefined);
   assert.equal(foreign.win.__codegNativeFetchInstalled, undefined);
 
   const child = createPage({ url: 'https://codeg.test/mobile', topFrame: false });
+  const childSend = child.win.WebSocket.prototype.send;
   vm.runInContext(buildScript('https://codeg.test', 'secret'), child.sandbox);
+  assert.equal(child.win.WebSocket.prototype.send, childSend);
   assert.equal(child.win.__CODEG_MOBILE__, undefined);
   assert.equal(child.win.__codegNativeFetchInstalled, undefined);
+});
+
+test('only legacy pings on the selected events socket use the server action field', () => {
+  const ping = '{"type":"ping"}';
+  for (const origin of ['https://codeg.test', 'http://192.168.1.4:3080']) {
+    const { sandbox, win } = createPage({ url: origin + '/mobile' });
+    const events = origin.replace(/^http/, 'ws') + '/ws/events';
+    const existing = new win.WebSocket(events);
+    vm.runInContext(buildScript(origin, 'first'), sandbox);
+    const send = win.WebSocket.prototype.send;
+    vm.runInContext(buildScript(origin, 'second'), sandbox);
+    assert.equal(win.WebSocket.prototype.send, send);
+    for (const socket of [existing, new win.WebSocket(events)]) {
+      socket.send(ping);
+      assert.equal(socket.sent, '{"action":"ping"}');
+      for (const frame of ['{"action":"ping"}', '{"action":"attach"}', '{"action":"detach"}',
+        '{"type":"ping","extra":1}', new Uint8Array([0, 1])]) {
+        socket.send(frame);
+        assert.equal(socket.sent, frame);
+      }
+    }
+    for (const url of ['wss://other.test/ws/events', events + '/other', events + '?query=1']) {
+      const socket = new win.WebSocket(url);
+      socket.send(ping);
+      assert.equal(socket.sent, ping);
+    }
+  }
+});
+
+test('a transient registry or agent status failure gets one bounded retry with the original request', async () => {
+  for (const failure of [502, 503, 504, 'network']) {
+    const input = failure === 503 ? '/api/acp_get_agent_status' : 'https://codeg.test/api/acp_list_agents';
+    const init = { method: 'POST', body: '{}', signal: new AbortController().signal };
+    const calls = [];
+    const { sandbox, win } = createPage({ fetch: async (...args) => {
+      calls.push(args);
+      if (calls.length > 1) return new Response('[]', { status: failure === 504 ? 504 : 200 });
+      if (failure === 'network') throw new TypeError('Failed to fetch');
+      return new Response(null, { status: failure });
+    } });
+    win.setTimeout = resolve => resolve();
+    vm.runInContext(buildScript('https://codeg.test', 'secret'), sandbox);
+    const response = await win.fetch(input, init);
+    assert.equal(response.status, failure === 504 ? 504 : 200);
+    assert.deepEqual(calls, [[input, init], [input, init]]);
+  }
+});
+
+test('no replay of session actions, foreign requests, auth failures or server-managed backoffs', async () => {
+  const calls = [];
+  let answer = new Response(null, { status: 502 });
+  const { sandbox, win } = createPage({ fetch: async input => { calls.push(input); return answer; } });
+  win.setTimeout = resolve => resolve();
+  vm.runInContext(buildScript('https://codeg.test', 'secret'), sandbox);
+  const registry = '/api/acp_list_agents';
+  const init = { method: 'POST', body: '{}' };
+  const inputs = ['/api/acp_connect', '/api/acp_disconnect', '/api/acp_prompt', '/api/create_chat_dir',
+    '/api/acp_set_config_option', 'https://other.test' + registry,
+    new Request('https://codeg.test' + registry, init)];
+  for (const input of inputs) await win.fetch(input, init);
+  assert.deepEqual(calls, inputs);
+  await win.fetch(registry, { method: 'GET' });
+  assert.equal(calls.length, inputs.length + 1);
+  for (const [status, headers] of [[200], [401], [403], [429], [503, { 'Retry-After': '10' }],
+    [502, { 'x-codeg-native-error': 'revoked' }], [502, { 'x-codeg-native-unsent': '1' }]]) {
+    answer = new Response(null, { status, headers });
+    const before = calls.length;
+    assert.equal(await win.fetch(registry, init), answer);
+    assert.equal(calls.length, before + 1);
+  }
+});
+
+test('cancelling an agent request during backoff prevents a second attempt', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const { sandbox, win } = createPage({ fetch: async () => {
+    calls++;
+    return new Response(null, { status: 503 });
+  } });
+  win.setTimeout = resolve => { controller.abort(); resolve(); };
+  vm.runInContext(buildScript('https://codeg.test', 'secret'), sandbox);
+  const pending = win.fetch('/api/acp_list_agents', { method: 'POST', body: '{}', signal: controller.signal });
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(calls, 1);
 });

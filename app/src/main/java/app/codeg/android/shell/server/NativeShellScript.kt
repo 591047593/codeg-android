@@ -3,7 +3,7 @@ package app.codeg.android.shell.server
 import org.json.JSONObject
 
 /**
- * Exposes the Codeg v0.57–v0.59 `/mobile` native shell contract on the selected
+ * Exposes the Codeg v0.57–v0.60 `/mobile` native shell contract on the selected
  * server's top-level document:
  * - Marks `window.__CODEG_MOBILE__ = true` so `/mobile` renders the native
  *   "Switch computer" action, keeps the conversation snapshot cache, and
@@ -121,6 +121,31 @@ internal fun nativeShellScript(origin: String, token: String): String {
           if (window.__codegNativeFetchInstalled) return;
           const nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
           if (!nativeFetch) return;
+          const socket = window.WebSocket && window.WebSocket.prototype;
+          if (socket && typeof socket.send === 'function') {
+            const eventsUrl = expectedOrigin.replace(/^http/, 'ws') + '/ws/events';
+            const send = socket.send;
+            socket.send = function(data) {
+              if (data === '{"type":"ping"}' && this.url === eventsUrl) {
+                return send.call(this, '{"action":"ping"}');
+              }
+              return send.apply(this, arguments);
+            };
+          }
+          const readAgents = async (input, init) => {
+            const signal = init.signal;
+            try {
+              const response = await nativeFetch(input, init);
+              if (![502, 503, 504].includes(response.status) ||
+                  response.headers.has('retry-after') || response.headers.has('x-codeg-native-error') ||
+                  response.headers.has('x-codeg-native-unsent')) return response;
+            } catch (error) {
+              if (error?.name !== 'TypeError' || signal?.aborted) throw error;
+            }
+            await new Promise(resolve => setTimeout(resolve, 500));
+            signal?.throwIfAborted();
+            return nativeFetch(input, init);
+          };
           window.fetch = function(input, init) {
             let url;
             let method = 'GET';
@@ -133,9 +158,12 @@ internal fun nativeShellScript(origin: String, token: String): String {
             } catch (_) {
               return nativeFetch(input, init);
             }
-            if (url.origin !== expectedOrigin || !url.pathname.startsWith(PREFIX)) {
-              return nativeFetch(input, init);
+            if (url.origin !== expectedOrigin) return nativeFetch(input, init);
+            if (method === 'POST' && typeof input === 'string' && typeof init?.body === 'string' &&
+                (url.pathname === '/api/acp_list_agents' || url.pathname === '/api/acp_get_agent_status')) {
+              return readAgents(input, init);
             }
+            if (!url.pathname.startsWith(PREFIX)) return nativeFetch(input, init);
             const handled = typeof window.__codegNativeHandle === 'function'
               ? window.__codegNativeHandle(url.pathname.slice(PREFIX.length), url.searchParams, method, input, init)
               : null;

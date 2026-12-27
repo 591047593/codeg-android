@@ -7,6 +7,7 @@
     <string name="shell_error_connection">无法连接服务器，请检查网络和服务器状态。</string>
     <string name="shell_error_http">服务器暂时不可用（HTTP %1$d）。</string>
     <string name="shell_error_retry">重试</string>
+    <string name="shell_reload_agents">重新加载智能体</string>
     <string name="shell_error_switch">切换服务器</string>
     <string name="shell_error_reloaded">页面已重新加载</string>
     <string name="shell_error_webview_title">请更新 Android 系统 WebView</string>
