@@ -33,5 +33,8 @@ internal class PageRetryGate {
     fun acceptsCompletion(url: String, currentUrl: String?): Boolean =
         accepts(url) && currentUrl != null && accepts(currentUrl)
 
+    fun acceptsCompletion(url: String, currentUrl: String?, progress: Int): Boolean =
+        acceptsCompletion(url, currentUrl) && progress == 100
+
     fun finish() { isLoading = false }
 }
