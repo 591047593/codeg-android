@@ -32,6 +32,7 @@ class ShellActivityHost(
     override var webView: WebView? = null
         private set
     private var webViewServer: String? = null
+    private var activityResumed = false
 
     override val currentServerUrl: String? get() = features.server.current.value
 
@@ -56,6 +57,7 @@ class ShellActivityHost(
         webView = view
         webViewServer = currentServerUrl
         features.all.forEach { it.onWebViewCreated(this, view) }
+        if (activityResumed) view.onResume()
         currentServerUrl?.let { server ->
             val pending = pendingTarget?.takeIf { it.first == server }
             if (pending != null) pendingTarget = null
@@ -70,6 +72,7 @@ class ShellActivityHost(
             webView = null
             webViewServer = null
         }
+        if (activityResumed) view.onPause()
         view.stopLoading()
         view.destroy()
     }
@@ -80,9 +83,12 @@ class ShellActivityHost(
 
     override fun reload() {
         val view = webView ?: return
+        val server = currentServerUrl ?: return
         val currentUrl = view.url
-        if (currentUrl.isNullOrEmpty() || currentUrl.startsWith("chrome-error://")) {
-            currentServerUrl?.let { view.loadUrl(it) }
+        if (webViewServer != server || currentUrl.isNullOrEmpty() ||
+            currentUrl.startsWith("chrome-error://") || currentUrl.startsWith("about:blank")) {
+            webViewServer = server
+            view.loadUrl(server)
         } else {
             view.reload()
         }
@@ -231,10 +237,16 @@ class ShellActivityHost(
 
     fun onCreate() = features.all.forEach { it.onCreate(this) }
     fun onResume() {
+        activityResumed = true
+        webView?.onResume()
         webView?.visibility = if (managerOpen.value) View.INVISIBLE else View.VISIBLE
         features.all.forEach { it.onResume(this) }
     }
-    fun onPause() = features.all.forEach { it.onPause(this) }
+    fun onPause() {
+        activityResumed = false
+        features.all.forEach { it.onPause(this) }
+        webView?.onPause()
+    }
     fun onIntent(intent: Intent) = features.all.any { it.onIntent(this, intent) }
 
     /** Back: the open server manager first, then features; false = let the activity finish. */

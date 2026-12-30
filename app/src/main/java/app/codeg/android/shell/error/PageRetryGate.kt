@@ -29,9 +29,9 @@ internal class PageRetryGate {
     fun owns(generation: Long): Boolean = isLoading && this.generation == generation
 
     // Native callbacks have no unique ID for identical-URL retries. Completion
-    // also needs current document readiness; errors must remain reportable.
-    fun acceptsCompletion(url: String, currentUrl: String?, progress: Int): Boolean =
-        accepts(url) && currentUrl != null && accepts(currentUrl) && progress == 100
+    // still needs the current document URL to belong to this load.
+    fun acceptsCompletion(url: String, currentUrl: String?): Boolean =
+        accepts(url) && currentUrl != null && accepts(currentUrl)
 
     fun finish() { isLoading = false }
 }

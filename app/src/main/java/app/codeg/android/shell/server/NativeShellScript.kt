@@ -22,6 +22,7 @@ internal fun nativeShellScript(origin: String, token: String): String {
     val tokenJson = JSONObject.quote(token)
     return """
         (() => {
+          if (window !== window.top) return;
           let expectedOrigin;
           try { expectedOrigin = new URL($originJson).origin; } catch (_) { return; }
           if (location.origin !== expectedOrigin) return;

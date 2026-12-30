@@ -347,6 +347,10 @@ class ServerFeature : ShellFeature {
         return true
     }
 
+    override fun onResume(host: ShellHost) {
+        if (host.isWebContentVisible) scheduleRouteRecheck(host, delayMs = 250L, showToast = false)
+    }
+
     override fun onReceivedError(host: ShellHost, view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (host.webView !== view || !request.isForMainFrame) return
         val now = android.os.SystemClock.elapsedRealtime()

@@ -25,7 +25,7 @@ package app.codeg.android.shell.web
  */
 internal val visibilityScript = """
 (function() {
-  if (window.__codegShellVisibilityInstalled) return;
+  if (window !== window.top || window.__codegShellVisibilityInstalled) return;
   var background = false;
   window.__codegShellSetHidden = function(hidden) {
     hidden = !!hidden;

@@ -53,6 +53,7 @@ class ErrorFeature : ShellFeature {
     private var versionWarningDismissed by mutableStateOf(false)
     private var failedUrl: String? = null
     private var failedLoad = false
+    private var hasStartedPage = false
 
     /** True while an opaque error or compatibility page covers the WebView. */
     val isBlockingSurfaceVisible: Boolean
@@ -69,11 +70,14 @@ class ErrorFeature : ShellFeature {
     }
 
     override fun onWebViewCreated(host: ShellHost, webView: WebView) {
+        resumeCheckJob?.cancel()
+        resumeCheckJob = null
         clearError(host)
         loading = true
         initialLoad = true
         progress = 0
         failedLoad = false
+        hasStartedPage = false
         val version = WebView.getCurrentWebViewPackage()?.versionName
         webViewVersion = version?.takeIf { it.substringBefore('.').toIntOrNull()?.let { major -> major < 111 } == true }
     }
@@ -81,6 +85,7 @@ class ErrorFeature : ShellFeature {
     override fun onPageStarted(host: ShellHost, view: WebView, url: String, favicon: Bitmap?) {
         trace("started active=${view === host.webView} failed=$failedLoad")
         if (view !== host.webView || url.startsWith("chrome-error://")) return
+        hasStartedPage = true
         // Internal error documents do not acquire real-navigation ownership.
         if (failedLoad && !retryGate.accepts(url)) failedLoad = false
         loading = reason == null
@@ -97,14 +102,14 @@ class ErrorFeature : ShellFeature {
 
     override fun onPageFinished(host: ShellHost, view: WebView, url: String) {
         trace("finished active=${view === host.webView} failed=$failedLoad internal=${url.startsWith("chrome-error://")}")
-        if (view !== host.webView || !retryGate.acceptsCompletion(url, view.url, view.progress)) return
+        if (view !== host.webView || !retryGate.acceptsCompletion(url, view.url)) return
         val generation = retryGate.generation
         // Progress alone cannot identify a same-URL retry's document. Confirm
         // actual completion, then recheck ownership after the asynchronous read.
         val documentUrl = JSONObject.quote(url.substringBefore('#'))
         view.evaluateJavascript("document.readyState === 'complete' && location.href.split('#')[0] === $documentUrl") { complete ->
             if (complete != "true" || host.webView !== view || !retryGate.owns(generation) ||
-                !retryGate.acceptsCompletion(url, view.url, view.progress)) return@evaluateJavascript
+                !retryGate.acceptsCompletion(url, view.url)) return@evaluateJavascript
             loadTimeoutJob?.cancel()
             retryGate.finish()
             loading = false
@@ -234,8 +239,26 @@ class ErrorFeature : ShellFeature {
         stopRecovery(host)
     }
 
+    private var resumeCheckJob: Job? = null
+
     override fun onResume(host: ShellHost) {
-        if (reason != null) retry(host)
+        resumeCheckJob?.cancel()
+        resumeCheckJob = host.scope.launch {
+            delay(750)
+            if (!host.isWebContentVisible) return@launch
+            val view = host.webView ?: return@launch
+            val url = view.url.orEmpty()
+            val broken = url.isBlank() || url.startsWith("chrome-error://") ||
+                (!initialLoad && hasStartedPage && view.progress == 0 && view.contentHeight == 0)
+            if (reason != null || broken || (loading && !initialLoad && !retryGate.isLoading)) {
+                retry(host)
+            }
+        }
+    }
+
+    override fun onPause(host: ShellHost) {
+        resumeCheckJob?.cancel()
+        resumeCheckJob = null
     }
 
     override fun onRenderProcessGone(host: ShellHost, view: WebView, detail: RenderProcessGoneDetail): Boolean {
